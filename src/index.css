@@ -1,0 +1,43 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+.green-ev-btn {
+  background: linear-gradient(180deg, #42c936 0%, #109b20 100%);
+  box-shadow: 0 6px 16px -4px rgba(16, 155, 32, 0.35);
+}
+
+.green-ev-btn:active {
+  transform: scale(0.985);
+}
+
+.green-ev-header {
+  background: linear-gradient(180deg, #1aa827 0%, #0d921c 100%);
+}
+
+.green-ev-card-gradient {
+  background: linear-gradient(135deg, #47cc39 0%, #159f24 100%);
+}
+
+.green-ev-modal-header {
+  background: linear-gradient(90deg, #3ec633 0%, #119b20 100%);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Hide scrollbars while preserving scrollability */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

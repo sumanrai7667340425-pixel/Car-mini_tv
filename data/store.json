@@ -1,0 +1,27 @@
+{
+  "users": [
+    {
+      "id": "user-suman-185580",
+      "uid": "185580",
+      "name": "Suman Kumar",
+      "phone": "9546754040",
+      "passwordHash": "a6d0e90e4a68bad478038c62a804e0a967d71dbbdd82dae670cf94f38460c0523a4a4c35d81e9aa9d2bfe50549e4ee41203e8376f7547b2ffabba072a1a50527",
+      "passwordSalt": "c50257573833167c290d1b2380775ffb",
+      "inviteCode": "9A469C",
+      "referredByCode": null,
+      "withdrawableBalance": 0,
+      "rechargeBalance": 0,
+      "totalRecharge": 0,
+      "totalIncome": 0,
+      "fixedIncome": 0,
+      "hasCompletedFirstRecharge": false,
+      "bankDetails": null,
+      "collections": [],
+      "transactions": [],
+      "createdAt": "2026-11-03T06:00:00.000Z"
+    }
+  ],
+  "sessions": {
+    "f74734dbfbc683149f9e2011cf89b0026c17f3b6c3c7f0d08e05eb419ef0a3a0": "user-suman-185580"
+  }
+}
