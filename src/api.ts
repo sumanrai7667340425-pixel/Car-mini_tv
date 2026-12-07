@@ -1,7 +1,7 @@
 import type { BankDetails, PlanItem, UserProfile } from './types';
 
 const TOKEN_KEY = 'green_ev_auth_token';
-const STORE_KEY = 'green_ev_local_store_v1';
+const STORE_KEY = 'green_ev_local_store_v2';
 
 export function getStoredToken(): string | null {
   try {
@@ -54,7 +54,7 @@ function getLocalStore(): LocalStoreData {
     // fall through
   }
 
-  // Seed default user Suman Kumar (UID 185580, phone 9546754040, invite 9A469C)
+  // Seed default user Suman Kumar (UID 185580, phone 9546754040, password 123456, invite 9A469C)
   const defaultStore: LocalStoreData = {
     users: [
       {
@@ -350,35 +350,12 @@ function executeLocalApi<T>(endpoint: string, options: RequestInit = {}): T {
 }
 
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
+  // On Vercel static hosting or any client deployment, execute directly via local storage engine
+  // to guarantee instant responses without 404 server errors.
   try {
-    const token = getStoredToken();
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      ...(options.headers as Record<string, string> | undefined),
-    };
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-    }
-
-    const res = await fetch(url, { ...options, headers });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const err = new Error(data.error || 'Something went wrong') as Error & {
-        needsRecharge?: boolean;
-        shortfall?: number;
-      };
-      err.needsRecharge = data.needsRecharge;
-      err.shortfall = data.shortfall;
-      throw err;
-    }
-    return data as T;
-  } catch (netErr) {
-    // If backend server is not running (e.g. on Vercel static hosting), fallback transparently to local storage store!
-    try {
-      return executeLocalApi<T>(url, options);
-    } catch (localErr) {
-      throw localErr;
-    }
+    return executeLocalApi<T>(url, options);
+  } catch (err) {
+    throw err;
   }
 }
 
