@@ -16,6 +16,16 @@ function generateWatchPaysSignature(params: Record<string, string>, apiKey: stri
   return crypto.createHash('md5').update(signStr).digest('hex');
 }
 
+function readEnv(...keys: string[]): string {
+  for (const key of keys) {
+    const raw = process.env[key];
+    if (raw && raw.trim()) {
+      return raw.trim().replace(/^["']|["']$/g, '').trim();
+    }
+  }
+  return '';
+}
+
 export default async function handler(req: any, res: any) {
   res.setHeader('Content-Type', 'application/json');
 
@@ -23,14 +33,19 @@ export default async function handler(req: any, res: any) {
     return res.status(405).json({ success: false, error: 'Method not allowed' });
   }
 
-  const merchant_id = process.env.WATCHPAYS_MERCHANT_ID || '';
-  const api_key = process.env.WATCHPAYS_API_KEY || '';
+  const merchant_id = readEnv('WATCHPAYS_MERCHANT_ID', 'MERCHANT_ID', 'VITE_WATCHPAYS_MERCHANT_ID');
+  const api_key = readEnv(
+    'WATCHPAYS_API_KEY',
+    'WATCHPAYS_PAYIN_API_KEY',
+    'PAYIN_API_KEY',
+    'VITE_WATCHPAYS_API_KEY'
+  );
 
   if (!merchant_id || !api_key) {
     return res.status(500).json({
       success: false,
       error:
-        'WatchPays credentials not configured. Please add WATCHPAYS_MERCHANT_ID and WATCHPAYS_API_KEY in Vercel Environment Variables.',
+        'WatchPays credentials missing on Vercel. Add WATCHPAYS_MERCHANT_ID and WATCHPAYS_API_KEY in Vercel Settings → Environment Variables, then click Redeploy.',
     });
   }
 

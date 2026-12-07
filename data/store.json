@@ -24,7 +24,16 @@
   "sessions": {
     "f74734dbfbc683149f9e2011cf89b0026c17f3b6c3c7f0d08e05eb419ef0a3a0": "user-suman-185580"
   },
-  "pendingOrders": [],
+  "pendingOrders": [
+    {
+      "merchantOrderNo": "ORD1796641261056611",
+      "gatewayOrderNo": "20000929198535",
+      "userId": "test-user",
+      "amount": 290,
+      "status": "pending",
+      "createdAt": "2026-12-07T11:01:01.567Z"
+    }
+  ],
   "adminPasswordHash": "c3032b61b51c64bb17f426948a75b8ddc82cf5fd5403c4a3a03fff5ca285ba385545df831a326f2e4fb2b85712057d7225f243d713a2b6c5110b4ee2ac1aa363",
   "adminPasswordSalt": "1a776ca81499e657a9ccc0a449a1b634",
   "adminSessions": {

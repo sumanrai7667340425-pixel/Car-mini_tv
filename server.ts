@@ -537,13 +537,29 @@ async function startServer() {
   });
 
   // WatchPays Order Create
+  const readEnv = (...keys: string[]): string => {
+    for (const key of keys) {
+      const raw = process.env[key];
+      if (raw && raw.trim()) {
+        return raw.trim().replace(/^["']|["']$/g, '').trim();
+      }
+    }
+    return '';
+  };
+
   app.post('/api/watchpays/create', async (req, res) => {
-    const merchant_id = process.env.WATCHPAYS_MERCHANT_ID || '';
-    const api_key = process.env.WATCHPAYS_API_KEY || '';
+    const merchant_id = readEnv('WATCHPAYS_MERCHANT_ID', 'MERCHANT_ID', 'VITE_WATCHPAYS_MERCHANT_ID');
+    const api_key = readEnv(
+      'WATCHPAYS_API_KEY',
+      'WATCHPAYS_PAYIN_API_KEY',
+      'PAYIN_API_KEY',
+      'VITE_WATCHPAYS_API_KEY'
+    );
     if (!merchant_id || !api_key) {
       return res.status(500).json({
         success: false,
-        error: 'WatchPays credentials not configured on server (WATCHPAYS_MERCHANT_ID / WATCHPAYS_API_KEY).',
+        error:
+          'WatchPays credentials missing. Add WATCHPAYS_MERCHANT_ID and WATCHPAYS_API_KEY in Environment Variables and redeploy.',
       });
     }
 
