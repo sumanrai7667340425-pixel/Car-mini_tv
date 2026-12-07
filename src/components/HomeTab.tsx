@@ -173,7 +173,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({ plans, onOpenSheet, onSelectPl
             <button
               type="button"
               onClick={() => onSelectPlan(plan)}
-              className="w-full h-[48px] rounded-2xl green-ev-btn text-white font-bold text-[15px] tabular-nums transition-transform"
+              className="w-full h-[48px] rounded-2xl green-ev-btn btn-animated text-white font-bold text-[15px] tabular-nums"
             >
               Buy now (₹{plan.price.toLocaleString('en-IN')})
             </button>

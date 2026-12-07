@@ -1,23 +1,28 @@
 import React from 'react';
 import { Send, X } from 'lucide-react';
+import type { SiteSettings } from '../types';
 
 interface WelcomeModalProps {
   open: boolean;
+  settings: SiteSettings;
   onClose: () => void;
   onOpenChannel: () => void;
 }
 
-const INFO_ROWS = [
-  { label: 'Launch Date', value: '3 Nov 2026' },
-  { label: 'Minimum Recharge', value: '₹290' },
-  { label: 'Minimum Withdrawal', value: '₹200' },
-  { label: 'Withdrawal Time', value: '7:00 AM - 6:00 PM' },
-  { label: 'Daily Income', value: 'Midnight · 00:00 IST' },
-  { label: 'Team Commission', value: '70%' },
-];
-
-export const WelcomeModal: React.FC<WelcomeModalProps> = ({ open, onClose, onOpenChannel }) => {
+export const WelcomeModal: React.FC<WelcomeModalProps> = ({
+  open,
+  settings,
+  onClose,
+  onOpenChannel,
+}) => {
   if (!open) return null;
+
+  const infoRows = [
+    { label: 'Minimum Recharge', value: `₹${settings.minRecharge.toLocaleString('en-IN')}` },
+    { label: 'Minimum Withdrawal', value: `₹${settings.minWithdrawal.toLocaleString('en-IN')}` },
+    { label: 'Withdrawal Time', value: settings.withdrawalTime },
+    { label: 'Team Commission', value: `${settings.teamCommissionPercent}%` },
+  ];
 
   return (
     <div
@@ -35,13 +40,13 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({ open, onClose, onOpe
             <div className="w-8 h-8 rounded-full bg-white p-1 flex items-center justify-center shadow-sm shrink-0">
               <img
                 src="/images/green-ev-logo.png"
-                alt="Green EV"
+                alt={settings.siteName}
                 className="w-full h-full object-contain rounded-full"
                 referrerPolicy="no-referrer"
               />
             </div>
             <h2 className="text-white font-bold text-[16.5px] tracking-tight whitespace-nowrap">
-              Welcome to Green EV
+              Welcome to {settings.siteName}
             </h2>
           </div>
           <button
@@ -54,9 +59,9 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({ open, onClose, onOpe
           </button>
         </div>
 
-        {/* Info Rows + Official Channel CTA */}
+        {/* Info Rows + Animated Official Channel CTA */}
         <div className="p-4 space-y-2.5">
-          {INFO_ROWS.map((row) => (
+          {infoRows.map((row) => (
             <div
               key={row.label}
               className="bg-[#f1f8f1] rounded-xl px-4 py-3 flex items-center justify-between gap-3"
@@ -75,7 +80,7 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({ open, onClose, onOpe
                 onClose();
                 onOpenChannel();
               }}
-              className="w-full h-[48px] rounded-2xl green-ev-btn text-white font-bold text-[15px] flex items-center justify-center gap-2 transition-transform"
+              className="w-full h-[48px] rounded-2xl green-ev-btn btn-animated text-white font-bold text-[15px] flex items-center justify-center gap-2"
             >
               <Send className="w-[17px] h-[17px]" strokeWidth={2.2} />
               <span>Official Channel</span>

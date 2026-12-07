@@ -24,7 +24,7 @@ export interface TransactionRecord {
   type: 'deposit' | 'withdraw' | 'purchase' | 'income' | 'commission';
   title: string;
   amount: number;
-  status: 'Success' | 'Processing';
+  status: 'Success' | 'Processing' | 'Rejected';
   createdAt: string;
   meta?: string;
 }
@@ -49,9 +49,11 @@ export interface UserProfile {
   totalRecharge: number;
   totalIncome: number;
   fixedIncome: number;
+  blocked?: boolean;
   bankDetails: BankDetails | null;
   collections: PlanPurchase[];
   transactions: TransactionRecord[];
+  createdAt?: string;
   team: {
     size: number;
     totalRecharge: number;
@@ -68,6 +70,47 @@ export interface PlanItem {
   days: number;
   total: number;
   isLimited?: boolean;
+  active?: boolean;
+}
+
+export interface SiteSettings {
+  siteName: string;
+  minRecharge: number;
+  minWithdrawal: number;
+  withdrawalTime: string;
+  teamCommissionPercent: number;
+  officialChannelUrl: string;
+  customerCareHandle: string;
+  customerCareUrl: string;
+  supportHours: string;
+  showWelcomePopup: boolean;
+  maintenanceMode: boolean;
+}
+
+export interface PendingOrderRecord {
+  merchantOrderNo: string;
+  gatewayOrderNo: string;
+  userId: string;
+  userName?: string;
+  userPhone?: string;
+  amount: number;
+  status: 'pending' | 'success';
+  createdAt: string;
+}
+
+export interface AdminDashboardData {
+  settings: SiteSettings;
+  plans: PlanItem[];
+  users: UserProfile[];
+  pendingOrders: PendingOrderRecord[];
+  stats: {
+    totalUsers: number;
+    totalRecharge: number;
+    totalWithdrawable: number;
+    pendingWithdrawalsCount: number;
+    pendingOrdersCount: number;
+    activePlansCount: number;
+  };
 }
 
 export type ActiveTab = 'home' | 'share' | 'team' | 'my';
@@ -79,7 +122,6 @@ export type ActiveSheet =
   | 'online'
   | 'channel'
   | 'account'
-  | 'collections'
   | 'transactions'
   | 'about'
   | 'download'

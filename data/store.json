@@ -23,5 +23,147 @@
   ],
   "sessions": {
     "f74734dbfbc683149f9e2011cf89b0026c17f3b6c3c7f0d08e05eb419ef0a3a0": "user-suman-185580"
+  },
+  "pendingOrders": [],
+  "adminPasswordHash": "c3032b61b51c64bb17f426948a75b8ddc82cf5fd5403c4a3a03fff5ca285ba385545df831a326f2e4fb2b85712057d7225f243d713a2b6c5110b4ee2ac1aa363",
+  "adminPasswordSalt": "1a776ca81499e657a9ccc0a449a1b634",
+  "adminSessions": {
+    "340eabc2adaeb265a2ff1852aa96f3aaa38a155c0dec515959c817a15dcc5aac": true
+  },
+  "plans": [
+    {
+      "id": "limited-offer",
+      "title": "LIMITED-TIME OFFER",
+      "category": "daily",
+      "price": 800,
+      "daily": 3698,
+      "days": 3,
+      "total": 11094,
+      "isLimited": true,
+      "active": true
+    },
+    {
+      "id": "product-a",
+      "title": "PRODUCT A",
+      "category": "daily",
+      "price": 290,
+      "daily": 255,
+      "days": 60,
+      "total": 15300,
+      "active": true
+    },
+    {
+      "id": "product-b",
+      "title": "PRODUCT B",
+      "category": "daily",
+      "price": 560,
+      "daily": 1428,
+      "days": 17,
+      "total": 24276,
+      "active": true
+    },
+    {
+      "id": "product-c",
+      "title": "PRODUCT C",
+      "category": "daily",
+      "price": 1400,
+      "daily": 4218,
+      "days": 10,
+      "total": 42180,
+      "active": true
+    },
+    {
+      "id": "product-d",
+      "title": "PRODUCT D",
+      "category": "daily",
+      "price": 1250,
+      "daily": 1086,
+      "days": 10,
+      "total": 10860,
+      "active": true
+    },
+    {
+      "id": "product-e",
+      "title": "PRODUCT E",
+      "category": "daily",
+      "price": 2200,
+      "daily": 1580,
+      "days": 28,
+      "total": 44240,
+      "active": true
+    },
+    {
+      "id": "product-f",
+      "title": "PRODUCT F",
+      "category": "daily",
+      "price": 2300,
+      "daily": 6370,
+      "days": 7,
+      "total": 44590,
+      "active": true
+    },
+    {
+      "id": "product-g",
+      "title": "PRODUCT G",
+      "category": "daily",
+      "price": 3000,
+      "daily": 2500,
+      "days": 20,
+      "total": 50000,
+      "active": true
+    },
+    {
+      "id": "product-h",
+      "title": "PRODUCT H",
+      "category": "daily",
+      "price": 3300,
+      "daily": 8800,
+      "days": 5,
+      "total": 44000,
+      "active": true
+    },
+    {
+      "id": "vip-1",
+      "title": "VIP CHARGER I",
+      "category": "vip",
+      "price": 5000,
+      "daily": 1850,
+      "days": 30,
+      "total": 55500,
+      "active": true
+    },
+    {
+      "id": "vip-2",
+      "title": "VIP CHARGER II",
+      "category": "vip",
+      "price": 10000,
+      "daily": 4200,
+      "days": 25,
+      "total": 105000,
+      "active": true
+    },
+    {
+      "id": "vip-3",
+      "title": "VIP STATION III",
+      "category": "vip",
+      "price": 20000,
+      "daily": 9600,
+      "days": 20,
+      "total": 192000,
+      "active": true
+    }
+  ],
+  "settings": {
+    "siteName": "Green EV",
+    "minRecharge": 290,
+    "minWithdrawal": 200,
+    "withdrawalTime": "7:00 AM - 6:00 PM",
+    "teamCommissionPercent": 70,
+    "officialChannelUrl": "https://t.me/GreenEV_Official",
+    "customerCareHandle": "@GreenEV_Support",
+    "customerCareUrl": "https://t.me/GreenEV_Support",
+    "supportHours": "7:00 AM – 6:00 PM IST",
+    "showWelcomePopup": true,
+    "maintenanceMode": false
   }
 }

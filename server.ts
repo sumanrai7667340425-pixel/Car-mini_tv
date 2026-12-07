@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import express from 'express';
 import crypto from 'crypto';
 import fs from 'fs';
@@ -37,7 +38,7 @@ interface TransactionRecord {
   type: 'deposit' | 'withdraw' | 'purchase' | 'income' | 'commission';
   title: string;
   amount: number;
-  status: 'Success' | 'Processing';
+  status: 'Success' | 'Processing' | 'Rejected';
   createdAt: string;
   meta?: string;
 }
@@ -56,6 +57,7 @@ interface UserRecord {
   totalRecharge: number;
   totalIncome: number;
   fixedIncome: number;
+  blocked?: boolean;
   hasCompletedFirstRecharge: boolean;
   bankDetails: BankDetails | null;
   collections: PlanPurchase[];
@@ -63,9 +65,13 @@ interface UserRecord {
   createdAt: string;
 }
 
-interface StoreData {
-  users: UserRecord[];
-  sessions: Record<string, string>; // token -> userId
+interface PendingOrder {
+  merchantOrderNo: string;
+  gatewayOrderNo: string;
+  userId: string;
+  amount: number;
+  status: 'pending' | 'success';
+  createdAt: string;
 }
 
 interface PlanCatalogItem {
@@ -77,23 +83,62 @@ interface PlanCatalogItem {
   days: number;
   total: number;
   isLimited?: boolean;
+  active?: boolean;
 }
 
-const PLAN_CATALOG: PlanCatalogItem[] = [
-  { id: 'limited-offer', title: 'LIMITED-TIME OFFER', category: 'daily', price: 800, daily: 3698, days: 3, total: 11094, isLimited: true },
-  { id: 'product-a', title: 'PRODUCT A', category: 'daily', price: 290, daily: 255, days: 60, total: 15300 },
-  { id: 'product-b', title: 'PRODUCT B', category: 'daily', price: 560, daily: 1428, days: 17, total: 24276 },
-  { id: 'product-c', title: 'PRODUCT C', category: 'daily', price: 1400, daily: 4218, days: 10, total: 42180 },
-  { id: 'product-d', title: 'PRODUCT D', category: 'daily', price: 1250, daily: 1086, days: 10, total: 10860 },
-  { id: 'product-e', title: 'PRODUCT E', category: 'daily', price: 2200, daily: 1580, days: 28, total: 44240 },
-  { id: 'product-f', title: 'PRODUCT F', category: 'daily', price: 2300, daily: 6370, days: 7, total: 44590 },
-  { id: 'product-g', title: 'PRODUCT G', category: 'daily', price: 3000, daily: 2500, days: 20, total: 50000 },
-  { id: 'product-h', title: 'PRODUCT H', category: 'daily', price: 3300, daily: 8800, days: 5, total: 44000 },
-  // VIP-Income plans
-  { id: 'vip-1', title: 'VIP CHARGER I', category: 'vip', price: 5000, daily: 1850, days: 30, total: 55500 },
-  { id: 'vip-2', title: 'VIP CHARGER II', category: 'vip', price: 10000, daily: 4200, days: 25, total: 105000 },
-  { id: 'vip-3', title: 'VIP STATION III', category: 'vip', price: 20000, daily: 9600, days: 20, total: 192000 },
+interface SiteSettings {
+  siteName: string;
+  minRecharge: number;
+  minWithdrawal: number;
+  withdrawalTime: string;
+  teamCommissionPercent: number;
+  officialChannelUrl: string;
+  customerCareHandle: string;
+  customerCareUrl: string;
+  supportHours: string;
+  showWelcomePopup: boolean;
+  maintenanceMode: boolean;
+}
+
+interface StoreData {
+  users: UserRecord[];
+  sessions: Record<string, string>;
+  adminSessions: Record<string, boolean>;
+  adminPasswordHash: string;
+  adminPasswordSalt: string;
+  pendingOrders: PendingOrder[];
+  plans: PlanCatalogItem[];
+  settings: SiteSettings;
+}
+
+const DEFAULT_PLANS: PlanCatalogItem[] = [
+  { id: 'limited-offer', title: 'LIMITED-TIME OFFER', category: 'daily', price: 800, daily: 3698, days: 3, total: 11094, isLimited: true, active: true },
+  { id: 'product-a', title: 'PRODUCT A', category: 'daily', price: 290, daily: 255, days: 60, total: 15300, active: true },
+  { id: 'product-b', title: 'PRODUCT B', category: 'daily', price: 560, daily: 1428, days: 17, total: 24276, active: true },
+  { id: 'product-c', title: 'PRODUCT C', category: 'daily', price: 1400, daily: 4218, days: 10, total: 42180, active: true },
+  { id: 'product-d', title: 'PRODUCT D', category: 'daily', price: 1250, daily: 1086, days: 10, total: 10860, active: true },
+  { id: 'product-e', title: 'PRODUCT E', category: 'daily', price: 2200, daily: 1580, days: 28, total: 44240, active: true },
+  { id: 'product-f', title: 'PRODUCT F', category: 'daily', price: 2300, daily: 6370, days: 7, total: 44590, active: true },
+  { id: 'product-g', title: 'PRODUCT G', category: 'daily', price: 3000, daily: 2500, days: 20, total: 50000, active: true },
+  { id: 'product-h', title: 'PRODUCT H', category: 'daily', price: 3300, daily: 8800, days: 5, total: 44000, active: true },
+  { id: 'vip-1', title: 'VIP CHARGER I', category: 'vip', price: 5000, daily: 1850, days: 30, total: 55500, active: true },
+  { id: 'vip-2', title: 'VIP CHARGER II', category: 'vip', price: 10000, daily: 4200, days: 25, total: 105000, active: true },
+  { id: 'vip-3', title: 'VIP STATION III', category: 'vip', price: 20000, daily: 9600, days: 20, total: 192000, active: true },
 ];
+
+const DEFAULT_SETTINGS: SiteSettings = {
+  siteName: 'Green EV',
+  minRecharge: 290,
+  minWithdrawal: 200,
+  withdrawalTime: '7:00 AM - 6:00 PM',
+  teamCommissionPercent: 70,
+  officialChannelUrl: 'https://t.me/GreenEV_Official',
+  customerCareHandle: '@GreenEV_Support',
+  customerCareUrl: 'https://t.me/GreenEV_Support',
+  supportHours: '7:00 AM – 6:00 PM IST',
+  showWelcomePopup: true,
+  maintenanceMode: false,
+};
 
 function hashPassword(password: string, salt?: string) {
   const usedSalt = salt || crypto.randomBytes(16).toString('hex');
@@ -130,17 +175,44 @@ function loadStore(): StoreData {
   }
   if (fs.existsSync(DB_FILE)) {
     try {
-      const parsed = JSON.parse(fs.readFileSync(DB_FILE, 'utf-8')) as StoreData;
+      const parsed = JSON.parse(fs.readFileSync(DB_FILE, 'utf-8')) as Partial<StoreData>;
       if (Array.isArray(parsed.users) && parsed.sessions) {
-        return parsed;
+        let mutated = false;
+        if (!parsed.adminPasswordHash || !parsed.adminPasswordSalt) {
+          const adm = hashPassword(process.env.ADMIN_PANEL_PASSWORD || '9546');
+          parsed.adminPasswordHash = adm.hash;
+          parsed.adminPasswordSalt = adm.salt;
+          mutated = true;
+        }
+        if (!parsed.adminSessions) {
+          parsed.adminSessions = {};
+          mutated = true;
+        }
+        if (!Array.isArray(parsed.pendingOrders)) {
+          parsed.pendingOrders = [];
+          mutated = true;
+        }
+        if (!Array.isArray(parsed.plans) || parsed.plans.length === 0) {
+          parsed.plans = DEFAULT_PLANS.map((p) => ({ ...p }));
+          mutated = true;
+        }
+        if (!parsed.settings) {
+          parsed.settings = { ...DEFAULT_SETTINGS };
+          mutated = true;
+        } else {
+          parsed.settings = { ...DEFAULT_SETTINGS, ...parsed.settings };
+        }
+        const hydrated = parsed as StoreData;
+        if (mutated) saveStore(hydrated);
+        return hydrated;
       }
     } catch {
       // fall through to seed
     }
   }
 
-  // Seed default account exactly matching the recorded video: Suman Kumar, +91 9546754040, UID 185580, Invite Code 9A469C
   const { hash, salt } = hashPassword('123456');
+  const adm = hashPassword(process.env.ADMIN_PANEL_PASSWORD || '9546');
   const seeded: StoreData = {
     users: [
       {
@@ -157,6 +229,7 @@ function loadStore(): StoreData {
         totalRecharge: 0,
         totalIncome: 0,
         fixedIncome: 0,
+        blocked: false,
         hasCompletedFirstRecharge: false,
         bankDetails: null,
         collections: [],
@@ -165,6 +238,12 @@ function loadStore(): StoreData {
       },
     ],
     sessions: {},
+    adminSessions: {},
+    adminPasswordHash: adm.hash,
+    adminPasswordSalt: adm.salt,
+    pendingOrders: [],
+    plans: DEFAULT_PLANS.map((p) => ({ ...p })),
+    settings: { ...DEFAULT_SETTINGS },
   };
   saveStore(seeded);
   return seeded;
@@ -206,13 +285,48 @@ function buildUserResponse(user: UserRecord, store: StoreData) {
     totalRecharge: user.totalRecharge,
     totalIncome: user.totalIncome,
     fixedIncome: user.fixedIncome,
+    blocked: Boolean(user.blocked),
     bankDetails: user.bankDetails,
     collections: user.collections,
     transactions: user.transactions,
+    createdAt: user.createdAt,
     team: {
       size: teamMembers.length,
       totalRecharge: teamRecharge,
       members: teamMembers,
+    },
+  };
+}
+
+function buildAdminDashboard(store: StoreData) {
+  const users = store.users.map((u) => buildUserResponse(u, store));
+  const pendingOrders = store.pendingOrders.map((order) => {
+    const user = store.users.find((u) => u.id === order.userId);
+    return {
+      ...order,
+      userName: user?.name || 'Unknown User',
+      userPhone: user?.phone || '',
+    };
+  });
+
+  const pendingWithdrawalsCount = store.users.reduce(
+    (sum, u) =>
+      sum + u.transactions.filter((t) => t.type === 'withdraw' && t.status === 'Processing').length,
+    0
+  );
+
+  return {
+    settings: store.settings,
+    plans: store.plans,
+    users,
+    pendingOrders,
+    stats: {
+      totalUsers: store.users.length,
+      totalRecharge: store.users.reduce((s, u) => s + u.totalRecharge, 0),
+      totalWithdrawable: store.users.reduce((s, u) => s + u.withdrawableBalance, 0),
+      pendingWithdrawalsCount,
+      pendingOrdersCount: store.pendingOrders.filter((o) => o.status === 'pending').length,
+      activePlansCount: store.plans.filter((p) => p.active !== false).length,
     },
   };
 }
@@ -230,8 +344,81 @@ async function startServer() {
     return store.users.find((u) => u.id === userId) || null;
   }
 
+  function isAdminAuthorized(req: express.Request, store: StoreData): boolean {
+    const adminToken = String(req.headers['x-admin-token'] || '').trim();
+    if (!adminToken) return false;
+    return Boolean(store.adminSessions[adminToken]);
+  }
+
+  function generateWatchPaysSignature(params: Record<string, any>, apiKey: string): string {
+    const cleaned: Record<string, any> = {};
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== null && v !== '') {
+        cleaned[k] = v;
+      }
+    }
+    const sortedKeys = Object.keys(cleaned).sort();
+    let signStr = '';
+    for (const k of sortedKeys) {
+      signStr += `${k}=${cleaned[k]}&`;
+    }
+    signStr += `key=${apiKey}`;
+    return crypto.createHash('md5').update(signStr).digest('hex');
+  }
+
+  function creditUserDeposit(
+    store: StoreData,
+    user: UserRecord,
+    rounded: number,
+    meta: string,
+    title = 'WatchPays Recharge'
+  ) {
+    user.rechargeBalance += rounded;
+    user.totalRecharge += rounded;
+    user.transactions.unshift({
+      id: `tx-${crypto.randomUUID().slice(0, 8)}`,
+      type: 'deposit',
+      title,
+      amount: rounded,
+      status: 'Success',
+      createdAt: new Date().toISOString(),
+      meta,
+    });
+
+    if (!user.hasCompletedFirstRecharge) {
+      user.hasCompletedFirstRecharge = true;
+      if (user.referredByCode) {
+        const referrer = store.users.find((u) => u.inviteCode === user.referredByCode);
+        if (referrer) {
+          const pct = Number(store.settings.teamCommissionPercent || 70) / 100;
+          const commission = Math.round(rounded * pct);
+          referrer.withdrawableBalance += commission;
+          referrer.totalIncome += commission;
+          referrer.transactions.unshift({
+            id: `tx-${crypto.randomUUID().slice(0, 8)}`,
+            type: 'commission',
+            title: `${store.settings.teamCommissionPercent}% Team Commission (${user.name})`,
+            amount: commission,
+            status: 'Success',
+            createdAt: new Date().toISOString(),
+            meta: `Level 1 referral recharge ₹${rounded}`,
+          });
+        }
+      }
+    }
+  }
+
+  app.get('/api/config', (_req, res) => {
+    const store = loadStore();
+    res.json({
+      settings: store.settings,
+      plans: store.plans.filter((p) => p.active !== false),
+    });
+  });
+
   app.get('/api/plans', (_req, res) => {
-    res.json({ plans: PLAN_CATALOG });
+    const store = loadStore();
+    res.json({ plans: store.plans.filter((p) => p.active !== false) });
   });
 
   app.post('/api/auth/register', (req, res) => {
@@ -279,6 +466,7 @@ async function startServer() {
       totalRecharge: 0,
       totalIncome: 0,
       fixedIncome: 0,
+      blocked: false,
       hasCompletedFirstRecharge: false,
       bankDetails: null,
       collections: [],
@@ -314,6 +502,9 @@ async function startServer() {
     if (!user || !verifyPassword(cleanPassword, user.passwordSalt, user.passwordHash)) {
       return res.status(401).json({ error: 'Invalid mobile number or password.' });
     }
+    if (user.blocked) {
+      return res.status(403).json({ error: 'Your account has been suspended. Please contact Customer Care.' });
+    }
 
     const token = crypto.randomBytes(32).toString('hex');
     store.sessions[token] = user.id;
@@ -345,55 +536,171 @@ async function startServer() {
     return res.json({ user: buildUserResponse(user, store) });
   });
 
+  // WatchPays Order Create
+  app.post('/api/watchpays/create', async (req, res) => {
+    const merchant_id = process.env.WATCHPAYS_MERCHANT_ID || '';
+    const api_key = process.env.WATCHPAYS_API_KEY || '';
+    if (!merchant_id || !api_key) {
+      return res.status(500).json({
+        success: false,
+        error: 'WatchPays credentials not configured on server (WATCHPAYS_MERCHANT_ID / WATCHPAYS_API_KEY).',
+      });
+    }
+
+    const store = loadStore();
+    const minRecharge = Number(store.settings.minRecharge || 290);
+    const amount = Number(req.body?.amount);
+    const userId = String(req.body?.userId || 'guest').trim();
+    if (!Number.isFinite(amount) || amount < minRecharge) {
+      return res.status(400).json({ success: false, error: `Minimum recharge amount is ₹${minRecharge}.` });
+    }
+    if (amount > 500000) {
+      return res.status(400).json({ success: false, error: 'Maximum single recharge is ₹5,00,000.' });
+    }
+
+    const rounded = Math.round(amount);
+    const amountStr = rounded.toFixed(2);
+    const merchant_order_no = `ORD${Date.now()}${Math.floor(100 + Math.random() * 900)}`;
+    const proto = (req.headers['x-forwarded-proto'] as string)?.split(',')[0]?.trim() || req.protocol || 'https';
+    const host = (req.headers['x-forwarded-host'] as string)?.split(',')[0]?.trim() || req.get('host');
+    const callback_url = `${proto}://${host}/api/watchpays/callback`;
+
+    const params = {
+      merchant_id,
+      amount: amountStr,
+      merchant_order_no,
+      callback_url,
+    };
+    const signature = generateWatchPaysSignature(params, api_key);
+
+    try {
+      const wpRes = await fetch('https://api.watchpays.com/v1/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          merchant_id,
+          api_key,
+          amount: amountStr,
+          merchant_order_no,
+          callback_url,
+          extra: userId,
+          signature,
+        }),
+      });
+      const wpText = await wpRes.text();
+      let wpData: any = {};
+      try {
+        wpData = JSON.parse(wpText);
+      } catch {
+        return res.status(502).json({ success: false, error: `Invalid gateway response (HTTP ${wpRes.status}).` });
+      }
+
+      if (!wpData || !wpData.success || !wpData.payment_url) {
+        return res.status(400).json({
+          success: false,
+          error: wpData?.message || wpData?.error || 'Failed to create WatchPays order.',
+        });
+      }
+
+      store.pendingOrders.unshift({
+        merchantOrderNo: wpData.merchant_order_no || merchant_order_no,
+        gatewayOrderNo: wpData.order_no || '',
+        userId,
+        amount: rounded,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      });
+      saveStore(store);
+
+      return res.json({
+        success: true,
+        merchant_order_no: wpData.merchant_order_no || merchant_order_no,
+        order_no: wpData.order_no || '',
+        amount: wpData.amount || amountStr,
+        payment_url: wpData.payment_url,
+        status: wpData.status || 'created',
+      });
+    } catch (err) {
+      return res.status(500).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'Unable to reach WatchPays gateway.',
+      });
+    }
+  });
+
+  // WatchPays Auto-Credit Callback
+  const handleWatchPaysCallback = (req: express.Request, res: express.Response) => {
+    const { orderNo, merchantOrder, status, amount } = req.body || {};
+    if (!merchantOrder) {
+      return res.status(400).send('invalid');
+    }
+
+    const store = loadStore();
+    const order = store.pendingOrders.find((o) => o.merchantOrderNo === merchantOrder);
+    if (!order) {
+      return res.status(200).send('success');
+    }
+
+    if (order.status === 'success') {
+      return res.status(200).send('success');
+    }
+
+    const paidAmount = Number(amount);
+    if (String(status).toLowerCase() === 'success' && Math.abs(paidAmount - order.amount) < 0.01) {
+      order.status = 'success';
+      if (orderNo) order.gatewayOrderNo = String(orderNo);
+      const user = store.users.find((u) => u.id === order.userId);
+      if (user) {
+        creditUserDeposit(
+          store,
+          user,
+          order.amount,
+          `Gateway Order: ${order.gatewayOrderNo || order.merchantOrderNo}`
+        );
+      }
+      saveStore(store);
+    }
+
+    return res.status(200).send('success');
+  };
+
+  app.post('/api/watchpays/callback', handleWatchPaysCallback);
+  app.post('/api/wallet/callback', handleWatchPaysCallback);
+
+  // Order status check for automatic client balance refresh after redirect back
+  app.get('/api/watchpays/status/:merchantOrderNo', (req, res) => {
+    const store = loadStore();
+    const order = store.pendingOrders.find((o) => o.merchantOrderNo === req.params.merchantOrderNo);
+    if (!order) {
+      return res.json({ status: 'unknown', credited: false });
+    }
+    const user = store.users.find((u) => u.id === order.userId);
+    return res.json({
+      status: order.status,
+      amount: order.amount,
+      order_no: order.gatewayOrderNo,
+      credited: order.status === 'success',
+      user: user ? buildUserResponse(user, store) : undefined,
+    });
+  });
+
   app.post('/api/wallet/deposit', (req, res) => {
     const store = loadStore();
     const user = getAuthUser(req, store);
     if (!user) return res.status(401).json({ error: 'Unauthorized' });
 
+    const minRecharge = Number(store.settings.minRecharge || 290);
     const amount = Number(req.body?.amount);
     const utr = String(req.body?.utr || '').trim();
-    if (!Number.isFinite(amount) || amount < 290) {
-      return res.status(400).json({ error: 'Minimum recharge amount is ₹290.' });
+    if (!Number.isFinite(amount) || amount < minRecharge) {
+      return res.status(400).json({ error: `Minimum recharge amount is ₹${minRecharge}.` });
     }
     if (amount > 500000) {
       return res.status(400).json({ error: 'Maximum single recharge is ₹5,00,000.' });
     }
 
     const rounded = Math.round(amount);
-    user.rechargeBalance += rounded;
-    user.totalRecharge += rounded;
-    user.transactions.unshift({
-      id: `tx-${crypto.randomUUID().slice(0, 8)}`,
-      type: 'deposit',
-      title: 'Wallet Recharge',
-      amount: rounded,
-      status: 'Success',
-      createdAt: new Date().toISOString(),
-      meta: utr ? `UTR: ${utr}` : 'Instant UPI Recharge',
-    });
-
-    // Credit 70% direct referral commission on first recharge
-    if (!user.hasCompletedFirstRecharge) {
-      user.hasCompletedFirstRecharge = true;
-      if (user.referredByCode) {
-        const referrer = store.users.find((u) => u.inviteCode === user.referredByCode);
-        if (referrer) {
-          const commission = Math.round(rounded * 0.7);
-          referrer.withdrawableBalance += commission;
-          referrer.totalIncome += commission;
-          referrer.transactions.unshift({
-            id: `tx-${crypto.randomUUID().slice(0, 8)}`,
-            type: 'commission',
-            title: `70% Team Commission (${user.name})`,
-            amount: commission,
-            status: 'Success',
-            createdAt: new Date().toISOString(),
-            meta: `Level 1 referral recharge ₹${rounded}`,
-          });
-        }
-      }
-    }
-
+    creditUserDeposit(store, user, rounded, utr ? `Order/UTR: ${utr}` : 'WatchPays Recharge');
     saveStore(store);
     return res.json({ user: buildUserResponse(user, store) });
   });
@@ -403,9 +710,10 @@ async function startServer() {
     const user = getAuthUser(req, store);
     if (!user) return res.status(401).json({ error: 'Unauthorized' });
 
+    const minWithdrawal = Number(store.settings.minWithdrawal || 200);
     const amount = Number(req.body?.amount);
-    if (!Number.isFinite(amount) || amount < 200) {
-      return res.status(400).json({ error: 'Minimum withdrawal amount is ₹200.' });
+    if (!Number.isFinite(amount) || amount < minWithdrawal) {
+      return res.status(400).json({ error: `Minimum withdrawal amount is ₹${minWithdrawal}.` });
     }
     if (!user.bankDetails || (!user.bankDetails.accountNumber && !user.bankDetails.upiId)) {
       return res.status(400).json({ error: 'Please save your bank or UPI details in Account Information first.' });
@@ -436,7 +744,7 @@ async function startServer() {
     if (!user) return res.status(401).json({ error: 'Unauthorized' });
 
     const planId = String(req.body?.planId || '');
-    const plan = PLAN_CATALOG.find((p) => p.id === planId);
+    const plan = store.plans.find((p) => p.id === planId && p.active !== false);
     if (!plan) {
       return res.status(404).json({ error: 'Selected plan not found.' });
     }
@@ -450,7 +758,6 @@ async function startServer() {
       });
     }
 
-    // Deduct from rechargeBalance first, then withdrawableBalance
     let remaining = plan.price;
     if (user.rechargeBalance >= remaining) {
       user.rechargeBalance -= remaining;
@@ -490,37 +797,6 @@ async function startServer() {
     return res.json({ user: buildUserResponse(user, store), purchase });
   });
 
-  app.post('/api/plans/:purchaseId/claim', (req, res) => {
-    const store = loadStore();
-    const user = getAuthUser(req, store);
-    if (!user) return res.status(401).json({ error: 'Unauthorized' });
-
-    const purchase = user.collections.find((c) => c.id === req.params.purchaseId);
-    if (!purchase) {
-      return res.status(404).json({ error: 'Subscription not found.' });
-    }
-    if (purchase.daysClaimed >= purchase.totalDays) {
-      return res.status(400).json({ error: 'This plan has already completed all payout cycles.' });
-    }
-
-    purchase.daysClaimed += 1;
-    purchase.lastClaimedAt = new Date().toISOString();
-    user.withdrawableBalance += purchase.dailyIncome;
-    user.totalIncome += purchase.dailyIncome;
-    user.transactions.unshift({
-      id: `tx-${crypto.randomUUID().slice(0, 8)}`,
-      type: 'income',
-      title: `Daily Income · ${purchase.title}`,
-      amount: purchase.dailyIncome,
-      status: 'Success',
-      createdAt: new Date().toISOString(),
-      meta: `Day ${purchase.daysClaimed} of ${purchase.totalDays}`,
-    });
-
-    saveStore(store);
-    return res.json({ user: buildUserResponse(user, store) });
-  });
-
   app.post('/api/account/bank', (req, res) => {
     const store = loadStore();
     const user = getAuthUser(req, store);
@@ -542,6 +818,232 @@ async function startServer() {
     user.bankDetails = { holderName, bankName, accountNumber, ifscCode, upiId };
     saveStore(store);
     return res.json({ user: buildUserResponse(user, store) });
+  });
+
+  // ==========================
+  // FULL-CONTROL ADMIN PANEL API
+  // ==========================
+  app.post('/api/admin/login', (req, res) => {
+    const password = String(req.body?.password || '').trim();
+    const store = loadStore();
+    if (!verifyPassword(password, store.adminPasswordSalt, store.adminPasswordHash)) {
+      return res.status(401).json({ error: 'Invalid admin password.' });
+    }
+    const token = crypto.randomBytes(32).toString('hex');
+    store.adminSessions[token] = true;
+    saveStore(store);
+    return res.json({ token, dashboard: buildAdminDashboard(store) });
+  });
+
+  app.get('/api/admin/dashboard', (req, res) => {
+    const store = loadStore();
+    if (!isAdminAuthorized(req, store)) {
+      return res.status(401).json({ error: 'Admin unauthorized.' });
+    }
+    return res.json(buildAdminDashboard(store));
+  });
+
+  app.post('/api/admin/settings', (req, res) => {
+    const store = loadStore();
+    if (!isAdminAuthorized(req, store)) {
+      return res.status(401).json({ error: 'Admin unauthorized.' });
+    }
+    const body = req.body || {};
+    store.settings = {
+      ...store.settings,
+      siteName: String(body.siteName || store.settings.siteName).trim(),
+      minRecharge: Math.max(1, Number(body.minRecharge ?? store.settings.minRecharge)),
+      minWithdrawal: Math.max(1, Number(body.minWithdrawal ?? store.settings.minWithdrawal)),
+      withdrawalTime: String(body.withdrawalTime || store.settings.withdrawalTime).trim(),
+      teamCommissionPercent: Math.max(0, Math.min(100, Number(body.teamCommissionPercent ?? store.settings.teamCommissionPercent))),
+      officialChannelUrl: String(body.officialChannelUrl || store.settings.officialChannelUrl).trim(),
+      customerCareHandle: String(body.customerCareHandle || store.settings.customerCareHandle).trim(),
+      customerCareUrl: String(body.customerCareUrl || store.settings.customerCareUrl).trim(),
+      supportHours: String(body.supportHours || store.settings.supportHours).trim(),
+      showWelcomePopup: Boolean(body.showWelcomePopup ?? store.settings.showWelcomePopup),
+      maintenanceMode: Boolean(body.maintenanceMode ?? store.settings.maintenanceMode),
+    };
+    if (body.newAdminPassword && String(body.newAdminPassword).trim().length >= 4) {
+      const nextAdm = hashPassword(String(body.newAdminPassword).trim());
+      store.adminPasswordHash = nextAdm.hash;
+      store.adminPasswordSalt = nextAdm.salt;
+    }
+    saveStore(store);
+    return res.json(buildAdminDashboard(store));
+  });
+
+  app.post('/api/admin/plans', (req, res) => {
+    const store = loadStore();
+    if (!isAdminAuthorized(req, store)) {
+      return res.status(401).json({ error: 'Admin unauthorized.' });
+    }
+    const b = req.body || {};
+    const title = String(b.title || '').trim().toUpperCase();
+    const price = Number(b.price);
+    const daily = Number(b.daily);
+    const days = Number(b.days);
+    const total = Number(b.total) || daily * days;
+    const category = b.category === 'vip' ? 'vip' : 'daily';
+
+    if (!title || !Number.isFinite(price) || price <= 0 || !Number.isFinite(daily) || !Number.isFinite(days)) {
+      return res.status(400).json({ error: 'Please provide valid product title, price, daily income, and days.' });
+    }
+
+    const existingIdx = b.id ? store.plans.findIndex((p) => p.id === b.id) : -1;
+    if (existingIdx >= 0) {
+      store.plans[existingIdx] = {
+        ...store.plans[existingIdx],
+        title,
+        category,
+        price,
+        daily,
+        days,
+        total,
+        isLimited: Boolean(b.isLimited),
+        active: b.active !== false,
+      };
+    } else {
+      store.plans.push({
+        id: `plan-${crypto.randomUUID().slice(0, 8)}`,
+        title,
+        category,
+        price,
+        daily,
+        days,
+        total,
+        isLimited: Boolean(b.isLimited),
+        active: b.active !== false,
+      });
+    }
+    saveStore(store);
+    return res.json(buildAdminDashboard(store));
+  });
+
+  app.delete('/api/admin/plans/:planId', (req, res) => {
+    const store = loadStore();
+    if (!isAdminAuthorized(req, store)) {
+      return res.status(401).json({ error: 'Admin unauthorized.' });
+    }
+    store.plans = store.plans.filter((p) => p.id !== req.params.planId);
+    saveStore(store);
+    return res.json(buildAdminDashboard(store));
+  });
+
+  app.post('/api/admin/users/:userId/balance', (req, res) => {
+    const store = loadStore();
+    if (!isAdminAuthorized(req, store)) {
+      return res.status(401).json({ error: 'Admin unauthorized.' });
+    }
+    const user = store.users.find((u) => u.id === req.params.userId);
+    if (!user) return res.status(404).json({ error: 'User not found.' });
+
+    const field = req.body?.field === 'rechargeBalance' ? 'rechargeBalance' : 'withdrawableBalance';
+    const delta = Math.round(Number(req.body?.delta));
+    const reason = String(req.body?.reason || 'Admin Balance Adjustment').trim();
+    if (!Number.isFinite(delta) || delta === 0) {
+      return res.status(400).json({ error: 'Enter a valid non-zero amount.' });
+    }
+
+    if (field === 'rechargeBalance') {
+      user.rechargeBalance = Math.max(0, user.rechargeBalance + delta);
+      if (delta > 0) user.totalRecharge += delta;
+    } else {
+      user.withdrawableBalance = Math.max(0, user.withdrawableBalance + delta);
+      if (delta > 0) user.totalIncome += delta;
+    }
+
+    user.transactions.unshift({
+      id: `tx-${crypto.randomUUID().slice(0, 8)}`,
+      type: delta >= 0 ? 'deposit' : 'withdraw',
+      title: reason,
+      amount: delta,
+      status: 'Success',
+      createdAt: new Date().toISOString(),
+      meta: `Admin (${field === 'rechargeBalance' ? 'Recharge' : 'Withdrawable'})`,
+    });
+
+    saveStore(store);
+    return res.json(buildAdminDashboard(store));
+  });
+
+  app.post('/api/admin/users/:userId/update', (req, res) => {
+    const store = loadStore();
+    if (!isAdminAuthorized(req, store)) {
+      return res.status(401).json({ error: 'Admin unauthorized.' });
+    }
+    const user = store.users.find((u) => u.id === req.params.userId);
+    if (!user) return res.status(404).json({ error: 'User not found.' });
+
+    if (typeof req.body?.name === 'string' && req.body.name.trim().length >= 2) {
+      user.name = req.body.name.trim();
+    }
+    if (typeof req.body?.blocked === 'boolean') {
+      user.blocked = req.body.blocked;
+    }
+    if (typeof req.body?.newPassword === 'string' && req.body.newPassword.trim().length >= 6) {
+      const next = hashPassword(req.body.newPassword.trim());
+      user.passwordHash = next.hash;
+      user.passwordSalt = next.salt;
+    }
+
+    saveStore(store);
+    return res.json(buildAdminDashboard(store));
+  });
+
+  app.delete('/api/admin/users/:userId', (req, res) => {
+    const store = loadStore();
+    if (!isAdminAuthorized(req, store)) {
+      return res.status(401).json({ error: 'Admin unauthorized.' });
+    }
+    store.users = store.users.filter((u) => u.id !== req.params.userId);
+    saveStore(store);
+    return res.json(buildAdminDashboard(store));
+  });
+
+  app.post('/api/admin/orders/:merchantOrderNo/approve', (req, res) => {
+    const store = loadStore();
+    if (!isAdminAuthorized(req, store)) {
+      return res.status(401).json({ error: 'Admin unauthorized.' });
+    }
+    const order = store.pendingOrders.find((o) => o.merchantOrderNo === req.params.merchantOrderNo);
+    if (!order) return res.status(404).json({ error: 'Order not found.' });
+    if (order.status === 'success') {
+      return res.json(buildAdminDashboard(store));
+    }
+
+    order.status = 'success';
+    const user = store.users.find((u) => u.id === order.userId);
+    if (user) {
+      creditUserDeposit(store, user, order.amount, `Approved Order: ${order.gatewayOrderNo || order.merchantOrderNo}`);
+    }
+    saveStore(store);
+    return res.json(buildAdminDashboard(store));
+  });
+
+  app.post('/api/admin/withdrawals/:userId/:txId', (req, res) => {
+    const store = loadStore();
+    if (!isAdminAuthorized(req, store)) {
+      return res.status(401).json({ error: 'Admin unauthorized.' });
+    }
+    const user = store.users.find((u) => u.id === req.params.userId);
+    if (!user) return res.status(404).json({ error: 'User not found.' });
+    const tx = user.transactions.find((t) => t.id === req.params.txId && t.type === 'withdraw');
+    if (!tx) return res.status(404).json({ error: 'Withdrawal transaction not found.' });
+
+    const action = req.body?.action === 'reject' ? 'reject' : 'approve';
+    if (tx.status !== 'Processing') {
+      return res.json(buildAdminDashboard(store));
+    }
+
+    if (action === 'approve') {
+      tx.status = 'Success';
+    } else {
+      tx.status = 'Rejected';
+      user.withdrawableBalance += Math.abs(tx.amount);
+    }
+
+    saveStore(store);
+    return res.json(buildAdminDashboard(store));
   });
 
   const isProd = process.env.NODE_ENV === 'production';

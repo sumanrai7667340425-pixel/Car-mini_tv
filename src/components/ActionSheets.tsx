@@ -6,20 +6,21 @@ import {
   CheckCircle2,
   Copy,
   Download,
+  ExternalLink,
   Headphones,
+  Loader2,
   Send,
   ShieldCheck,
-  ShoppingBag,
-  Sparkles,
   Wallet,
   X,
 } from 'lucide-react';
-import { api } from '../api';
-import type { ActiveSheet, PlanItem, UserProfile } from '../types';
+import { api, setPendingOrder, type WatchPaysOrderResponse } from '../api';
+import type { ActiveSheet, PlanItem, SiteSettings, UserProfile } from '../types';
 
 interface ActionSheetsProps {
   sheet: ActiveSheet;
   user: UserProfile | null;
+  settings: SiteSettings;
   selectedPlan: PlanItem | null;
   onClose: () => void;
   onClosePlan: () => void;
@@ -33,6 +34,7 @@ const RECHARGE_PRESETS = [290, 560, 800, 1400, 2200, 3300];
 export const ActionSheets: React.FC<ActionSheetsProps> = ({
   sheet,
   user,
+  settings,
   selectedPlan,
   onClose,
   onClosePlan,
@@ -40,12 +42,9 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
   onUserUpdated,
   onNotify,
 }) => {
-  // Recharge state
-  const [depositAmount, setDepositAmount] = useState('290');
-  const [depositUtr, setDepositUtr] = useState('');
-  // Withdraw state
+  const [depositAmount, setDepositAmount] = useState(String(settings.minRecharge || 290));
+  const [paymentOrder, setPaymentOrder] = useState<WatchPaysOrderResponse | null>(null);
   const [withdrawAmount, setWithdrawAmount] = useState('');
-  // Bank state
   const [holderName, setHolderName] = useState('');
   const [bankName, setBankName] = useState('');
   const [accountNumber, setAccountNumber] = useState('');
@@ -66,12 +65,13 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
       setUpiId(user.bankDetails?.upiId || '');
     }
     if (sheet === 'recharge') {
-      setDepositUtr('');
+      setPaymentOrder(null);
+      setDepositAmount((prev) => (Number(prev) >= settings.minRecharge ? prev : String(settings.minRecharge)));
     }
     if (sheet === 'withdraw') {
       setWithdrawAmount('');
     }
-  }, [sheet, user]);
+  }, [sheet, user, settings.minRecharge]);
 
   useEffect(() => {
     if (selectedPlan) {
@@ -80,17 +80,54 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
     }
   }, [selectedPlan]);
 
+  // Direct launch WatchPays payment gateway as soon as Pay Now is clicked
   const handleDeposit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!user) return;
     setError('');
+    const amt = Number(depositAmount);
+    if (!Number.isFinite(amt) || amt < settings.minRecharge) {
+      setError(`Minimum recharge amount is ₹${settings.minRecharge}.`);
+      return;
+    }
+
     setBusy(true);
     try {
-      const res = await api.deposit(Number(depositAmount), depositUtr);
-      onUserUpdated(res.user);
-      onNotify(`₹${Number(depositAmount).toLocaleString('en-IN')} recharged successfully!`);
-      onClose();
+      const order = await api.createWatchPaysOrder(amt, user.id);
+
+      // Save pending order so returning from WatchPays automatically credits wallet on success
+      setPendingOrder({
+        merchant_order_no: order.merchant_order_no,
+        order_no: order.order_no,
+        amount: Math.round(Number(order.amount || amt)),
+        userId: user.id,
+        createdAt: new Date().toISOString(),
+      });
+
+      setPaymentOrder(order);
+
+      // Immediately open WatchPays payment gateway link directly
+      let isInIframe = false;
+      try {
+        isInIframe = window.self !== window.top;
+      } catch {
+        isInIframe = true;
+      }
+
+      if (!isInIframe) {
+        window.location.href = order.payment_url;
+      } else {
+        // Inside an iframe, open directly via programmatic anchor click so WatchPays loads cleanly
+        const link = document.createElement('a');
+        link.href = order.payment_url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Recharge failed.');
+      setError(err instanceof Error ? err.message : 'Unable to open payment gateway.');
     } finally {
       setBusy(false);
     }
@@ -147,22 +184,8 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
       const customErr = err as Error & { needsRecharge?: boolean; shortfall?: number };
       setError(customErr.message || 'Purchase failed.');
       if (customErr.needsRecharge && customErr.shortfall) {
-        setDepositAmount(String(Math.max(290, customErr.shortfall)));
+        setDepositAmount(String(Math.max(settings.minRecharge, customErr.shortfall)));
       }
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleClaim = async (purchaseId: string) => {
-    setBusy(true);
-    setError('');
-    try {
-      const res = await api.claimIncome(purchaseId);
-      onUserUpdated(res.user);
-      onNotify('Daily income credited to withdrawable balance!');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not claim income.');
     } finally {
       setBusy(false);
     }
@@ -240,9 +263,9 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
                 type="button"
                 disabled={busy}
                 onClick={handleConfirmPurchase}
-                className="w-full h-[50px] rounded-2xl green-ev-btn text-white font-bold text-[15px]"
+                className="w-full h-[50px] rounded-2xl green-ev-btn btn-animated text-white font-bold text-[15px]"
               >
-                {busy ? 'Processing...' : `Confirm Buy (₹${selectedPlan.price.toLocaleString('en-IN')})`}
+                {busy ? 'Processing...' : `Buy now (₹${selectedPlan.price.toLocaleString('en-IN')})`}
               </button>
             ) : (
               <div className="space-y-2.5">
@@ -252,11 +275,11 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setDepositAmount(String(Math.max(290, selectedPlan.price - available)));
+                    setDepositAmount(String(Math.max(settings.minRecharge, selectedPlan.price - available)));
                     onClosePlan();
                     onSwitchSheet('recharge');
                   }}
-                  className="w-full h-[50px] rounded-2xl green-ev-btn text-white font-bold text-[15px]"
+                  className="w-full h-[50px] rounded-2xl green-ev-btn btn-animated text-white font-bold text-[15px]"
                 >
                   Recharge Now
                 </button>
@@ -273,12 +296,11 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
   const sheetTitle: Record<Exclude<ActiveSheet, null>, string> = {
     recharge: 'Recharge Wallet',
     withdraw: 'Withdraw Funds',
-    online: 'Online Support',
+    online: 'Customer Care',
     channel: 'Official Channel',
     account: 'Account Information',
-    collections: 'My Collections',
     transactions: 'Transaction Details',
-    about: 'About Green EV',
+    about: `About ${settings.siteName}`,
     download: 'Download App',
     terms: 'Terms & Conditions',
   };
@@ -307,82 +329,112 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
 
         {/* Scrollable Sheet Body */}
         <div className="p-5 overflow-y-auto space-y-4">
-          {/* RECHARGE */}
+          {/* RECHARGE (Direct WatchPays Redirect + Auto-Credit Status) */}
           {sheet === 'recharge' && user && (
-            <form onSubmit={handleDeposit} className="space-y-4">
-              <div className="bg-[#f1f9f1] rounded-2xl p-4 flex items-center justify-between">
-                <div>
-                  <div className="text-xs text-[#6b7280] font-medium">Recharge Balance</div>
-                  <div className="text-2xl font-extrabold text-[#149e23] tabular-nums">
-                    ₹{user.rechargeBalance.toLocaleString('en-IN')}
+            paymentOrder ? (
+              <div className="space-y-4">
+                <div className="bg-[#f1f9f1] rounded-2xl p-4 space-y-2">
+                  <div className="flex items-center justify-between text-xs text-[#6b7280]">
+                    <span>WatchPays Order</span>
+                    <span className="font-bold text-[#111827] tabular-nums">
+                      {paymentOrder.order_no || paymentOrder.merchant_order_no}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-[#6b7280]">Amount</span>
+                    <span className="text-2xl font-extrabold text-[#149e23] tabular-nums">
+                      ₹{Number(paymentOrder.amount).toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 pt-1 text-xs text-[#149e23] font-semibold">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    <span>Waiting for payment confirmation — wallet credits automatically on success.</span>
                   </div>
                 </div>
-                <Wallet className="w-8 h-8 text-[#149e23]/80" />
-              </div>
 
-              <div>
-                <label className="block text-xs font-bold text-[#6b7280] uppercase tracking-wider mb-2">
-                  Select Amount (Min ₹290)
-                </label>
-                <div className="grid grid-cols-3 gap-2.5">
-                  {RECHARGE_PRESETS.map((amt) => (
-                    <button
-                      key={amt}
-                      type="button"
-                      onClick={() => setDepositAmount(String(amt))}
-                      className={`h-11 rounded-xl font-bold text-sm tabular-nums border transition ${
-                        Number(depositAmount) === amt
-                          ? 'bg-[#149e23] text-white border-[#149e23]'
-                          : 'bg-[#f4f8f4] text-[#111827] border-gray-200 hover:border-[#149e23]'
-                      }`}
-                    >
-                      ₹{amt.toLocaleString('en-IN')}
-                    </button>
-                  ))}
+                <a
+                  href={paymentOrder.payment_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full h-[52px] rounded-2xl green-ev-btn btn-animated text-white font-bold text-[15px] flex items-center justify-center gap-2"
+                >
+                  <span>Open Payment Gateway</span>
+                  <ExternalLink className="w-4 h-4" />
+                </a>
+
+                <button
+                  type="button"
+                  onClick={() => setPaymentOrder(null)}
+                  className="w-full h-11 rounded-xl bg-gray-100 text-[#374151] font-bold text-xs"
+                >
+                  Change Amount
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleDeposit} className="space-y-4">
+                <div className="bg-[#f1f9f1] rounded-2xl p-4 flex items-center justify-between">
+                  <div>
+                    <div className="text-xs text-[#6b7280] font-medium">Recharge Balance</div>
+                    <div className="text-2xl font-extrabold text-[#149e23] tabular-nums">
+                      ₹{user.rechargeBalance.toLocaleString('en-IN')}
+                    </div>
+                  </div>
+                  <Wallet className="w-8 h-8 text-[#149e23]/80" />
                 </div>
-              </div>
 
-              <div>
-                <label className="block text-xs font-bold text-[#6b7280] uppercase tracking-wider mb-1.5">
-                  Custom Amount (₹)
-                </label>
-                <input
-                  type="number"
-                  min={290}
-                  value={depositAmount}
-                  onChange={(e) => setDepositAmount(e.target.value)}
-                  className="w-full h-12 rounded-xl bg-[#f1f5f1] px-4 text-[15px] font-bold text-[#111827] outline-none focus:ring-2 focus:ring-[#149e23]/40 tabular-nums"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-[#6b7280] uppercase tracking-wider mb-1.5">
-                  UPI Reference / UTR (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={depositUtr}
-                  onChange={(e) => setDepositUtr(e.target.value)}
-                  placeholder="12-digit UTR number"
-                  className="w-full h-12 rounded-xl bg-[#f1f5f1] px-4 text-sm text-[#111827] outline-none focus:ring-2 focus:ring-[#149e23]/40"
-                />
-              </div>
-
-              {error && (
-                <div className="bg-red-50 text-red-700 text-xs font-medium px-3.5 py-2.5 rounded-xl">
-                  {error}
+                <div>
+                  <label className="block text-xs font-bold text-[#6b7280] uppercase tracking-wider mb-2">
+                    Select Amount (Min ₹{settings.minRecharge})
+                  </label>
+                  <div className="grid grid-cols-3 gap-2.5">
+                    {RECHARGE_PRESETS.map((amt) => (
+                      <button
+                        key={amt}
+                        type="button"
+                        onClick={() => setDepositAmount(String(amt))}
+                        className={`h-11 rounded-xl font-bold text-sm tabular-nums border transition ${
+                          Number(depositAmount) === amt
+                            ? 'bg-[#149e23] text-white border-[#149e23]'
+                            : 'bg-[#f4f8f4] text-[#111827] border-gray-200 hover:border-[#149e23]'
+                        }`}
+                      >
+                        ₹{amt.toLocaleString('en-IN')}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              )}
 
-              <button
-                type="submit"
-                disabled={busy}
-                className="w-full h-[50px] rounded-2xl green-ev-btn text-white font-bold text-[15px]"
-              >
-                {busy ? 'Please wait...' : `Confirm Recharge (₹${Number(depositAmount || 0).toLocaleString('en-IN')})`}
-              </button>
-            </form>
+                <div>
+                  <label className="block text-xs font-bold text-[#6b7280] uppercase tracking-wider mb-1.5">
+                    Custom Amount (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min={settings.minRecharge}
+                    value={depositAmount}
+                    onChange={(e) => setDepositAmount(e.target.value)}
+                    className="w-full h-12 rounded-xl bg-[#f1f5f1] px-4 text-[15px] font-bold text-[#111827] outline-none focus:ring-2 focus:ring-[#149e23]/40 tabular-nums"
+                    required
+                  />
+                </div>
+
+                {error && (
+                  <div className="bg-red-50 text-red-700 text-xs font-medium px-3.5 py-2.5 rounded-xl">
+                    {error}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="w-full h-[50px] rounded-2xl green-ev-btn btn-animated text-white font-bold text-[15px]"
+                >
+                  {busy
+                    ? 'Redirecting to Payment Gateway...'
+                    : `Pay Now (₹${Number(depositAmount || 0).toLocaleString('en-IN')})`}
+                </button>
+              </form>
+            )
           )}
 
           {/* WITHDRAW */}
@@ -394,7 +446,7 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
                   ₹{user.withdrawableBalance.toLocaleString('en-IN')}
                 </div>
                 <div className="text-xs text-[#6b7280] pt-1">
-                  Minimum ₹200 · Withdrawal Time: 7:00 AM - 6:00 PM
+                  Minimum ₹{settings.minWithdrawal} · Withdrawal Time: {settings.withdrawalTime}
                 </div>
               </div>
 
@@ -432,10 +484,10 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
                 </label>
                 <input
                   type="number"
-                  min={200}
+                  min={settings.minWithdrawal}
                   value={withdrawAmount}
                   onChange={(e) => setWithdrawAmount(e.target.value)}
-                  placeholder="Enter amount (min ₹200)"
+                  placeholder={`Enter amount (min ₹${settings.minWithdrawal})`}
                   className="w-full h-12 rounded-xl bg-[#f1f5f1] px-4 text-[15px] font-bold text-[#111827] outline-none focus:ring-2 focus:ring-[#149e23]/40 tabular-nums"
                   required
                 />
@@ -450,7 +502,7 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
               <button
                 type="submit"
                 disabled={busy}
-                className="w-full h-[50px] rounded-2xl green-ev-btn text-white font-bold text-[15px]"
+                className="w-full h-[50px] rounded-2xl green-ev-btn btn-animated text-white font-bold text-[15px]"
               >
                 {busy ? 'Submitting...' : 'Submit Withdrawal'}
               </button>
@@ -528,65 +580,6 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
             </form>
           )}
 
-          {/* MY COLLECTIONS */}
-          {sheet === 'collections' && user && (
-            <div className="space-y-3">
-              {user.collections.length === 0 ? (
-                <div className="py-10 text-center space-y-2">
-                  <ShoppingBag className="w-12 h-12 text-gray-300 mx-auto" />
-                  <p className="text-sm font-semibold text-[#6b7280]">No active plans yet</p>
-                  <p className="text-xs text-[#9ca3af]">
-                    Purchase an EV daily income plan from the Home screen to earn midnight returns.
-                  </p>
-                </div>
-              ) : (
-                user.collections.map((item) => {
-                  const completed = item.daysClaimed >= item.totalDays;
-                  return (
-                    <div
-                      key={item.id}
-                      className="rounded-2xl border border-gray-100 bg-[#f7fbf7] p-4 space-y-3"
-                    >
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <div className="text-sm font-extrabold text-[#149e23]">{item.title}</div>
-                          <div className="text-xs text-[#6b7280] tabular-nums">
-                            ₹{item.dailyIncome.toLocaleString('en-IN')}/day · Cycle {item.daysClaimed}/
-                            {item.totalDays} days
-                          </div>
-                        </div>
-                        <div className="text-right">
-                          <div className="text-sm font-bold text-[#111827] tabular-nums">
-                            ₹{item.price.toLocaleString('en-IN')}
-                          </div>
-                          <div className="text-[11px] text-[#6b7280]">Invested</div>
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={busy || completed}
-                        onClick={() => handleClaim(item.id)}
-                        className={`w-full h-10 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 ${
-                          completed
-                            ? 'bg-gray-200 text-gray-500 cursor-not-allowed'
-                            : 'green-ev-btn text-white'
-                        }`}
-                      >
-                        <Sparkles className="w-3.5 h-3.5" />
-                        <span>
-                          {completed
-                            ? 'Plan Completed'
-                            : `Claim Daily Income (+₹${item.dailyIncome.toLocaleString('en-IN')})`}
-                        </span>
-                      </button>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          )}
-
           {/* TRANSACTION DETAILS */}
           {sheet === 'transactions' && user && (
             <div className="space-y-2.5">
@@ -635,7 +628,17 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
                         >
                           {isPositive ? '+' : '-'}₹{Math.abs(tx.amount).toLocaleString('en-IN')}
                         </div>
-                        <div className="text-[11px] font-medium text-[#6b7280]">{tx.status}</div>
+                        <div
+                          className={`text-[11px] font-semibold ${
+                            tx.status === 'Rejected'
+                              ? 'text-red-600'
+                              : tx.status === 'Processing'
+                                ? 'text-amber-600'
+                                : 'text-[#6b7280]'
+                          }`}
+                        >
+                          {tx.status}
+                        </div>
                       </div>
                     </div>
                   );
@@ -644,7 +647,7 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
             </div>
           )}
 
-          {/* ONLINE SUPPORT */}
+          {/* CUSTOMER CARE / ONLINE SUPPORT */}
           {sheet === 'online' && (
             <div className="space-y-4">
               <div className="bg-[#f1f9f1] rounded-2xl p-4 flex items-center gap-3.5">
@@ -652,25 +655,36 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
                   <Headphones className="w-6 h-6" />
                 </div>
                 <div>
-                  <div className="font-bold text-[#111827] text-[15px]">Green EV Help Desk</div>
-                  <div className="text-xs text-[#6b7280]">Available daily · 7:00 AM – 6:00 PM IST</div>
+                  <div className="font-bold text-[#111827] text-[15px]">{settings.siteName} Customer Care</div>
+                  <div className="text-xs text-[#6b7280]">Available daily · {settings.supportHours}</div>
                 </div>
               </div>
-              <div className="space-y-2 text-sm text-[#374151]">
-                <p>For recharge verification, bank updates, or withdrawal queries, reach out to our live support desk.</p>
+              <div className="space-y-3 text-sm text-[#374151]">
+                <p>For recharge verification, bank updates, or withdrawal queries, contact our support team directly.</p>
                 <div className="bg-gray-50 rounded-xl p-3 flex items-center justify-between">
-                  <span className="font-semibold text-xs text-[#111827]">@GreenEV_Support</span>
+                  <span className="font-semibold text-xs text-[#111827]">{settings.customerCareHandle}</span>
                   <button
                     type="button"
                     onClick={() => {
-                      navigator.clipboard?.writeText('@GreenEV_Support').catch(() => {});
-                      onNotify('Support handle copied!');
+                      navigator.clipboard?.writeText(settings.customerCareHandle).catch(() => {});
+                      onNotify('Customer Care handle copied!');
                     }}
                     className="text-xs font-bold text-[#149e23] flex items-center gap-1"
                   >
                     <Copy className="w-3.5 h-3.5" /> Copy
                   </button>
                 </div>
+                {settings.customerCareUrl && (
+                  <a
+                    href={settings.customerCareUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full h-[48px] rounded-2xl green-ev-btn btn-animated text-white font-bold text-sm flex items-center justify-center gap-2"
+                  >
+                    <Headphones className="w-4 h-4" />
+                    <span>Contact Customer Care</span>
+                  </a>
+                )}
               </div>
             </div>
           )}
@@ -683,60 +697,57 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
                   <Send className="w-6 h-6" />
                 </div>
                 <div>
-                  <div className="font-bold text-[16px]">Green EV Official Channel</div>
+                  <div className="font-bold text-[16px]">{settings.siteName} Official Channel</div>
                   <div className="text-xs text-white/90">Daily payouts, limited offers &amp; news</div>
                 </div>
               </div>
               <p className="text-sm text-[#4b5563] leading-relaxed">
                 Stay updated on new EV charging station launches, limited-time high-yield plans, and withdrawal announcements.
               </p>
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard?.writeText('https://t.me/GreenEV_Official').catch(() => {});
-                  onNotify('Official channel link copied!');
-                  onClose();
-                }}
-                className="w-full h-[48px] rounded-2xl green-ev-btn text-white font-bold text-sm flex items-center justify-center gap-2"
+              <a
+                href={settings.officialChannelUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full h-[48px] rounded-2xl green-ev-btn btn-animated text-white font-bold text-sm flex items-center justify-center gap-2"
               >
                 <Send className="w-4 h-4" />
-                <span>Copy Channel Link</span>
-              </button>
+                <span>Join Official Channel</span>
+              </a>
             </div>
           )}
 
-          {/* ABOUT US */}
+          {/* ABOUT US (Launch Date & Midnight removed) */}
           {sheet === 'about' && (
             <div className="space-y-3.5 text-sm text-[#374151] leading-relaxed">
               <div className="flex items-center gap-3">
                 <div className="w-12 h-12 rounded-2xl bg-[#eaf8ea] p-1.5 flex items-center justify-center shrink-0">
                   <img
                     src="/images/green-ev-logo.png"
-                    alt="Green EV"
+                    alt={settings.siteName}
                     className="w-full h-full object-contain"
                     referrerPolicy="no-referrer"
                   />
                 </div>
                 <div>
-                  <div className="font-extrabold text-[#111827] text-base">Green EV</div>
+                  <div className="font-extrabold text-[#111827] text-base">{settings.siteName}</div>
                   <div className="text-xs text-[#149e23] font-semibold">Drive Clean, Drive Electric</div>
                 </div>
               </div>
               <p>
-                Green EV operates fast electric vehicle charging infrastructure designed for zero-emission mobility, lower running costs, and high efficiency across urban hubs.
+                {settings.siteName} operates fast electric vehicle charging infrastructure designed for zero-emission mobility, lower running costs, and high efficiency across urban hubs.
               </p>
               <div className="bg-[#f1f9f1] rounded-2xl p-3.5 space-y-1.5 text-xs">
                 <div className="flex justify-between">
-                  <span className="text-[#6b7280]">Launch Date</span>
-                  <span className="font-bold text-[#149e23]">3 Nov 2026</span>
+                  <span className="text-[#6b7280]">Minimum Recharge</span>
+                  <span className="font-bold text-[#149e23]">₹{settings.minRecharge}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-[#6b7280]">Daily Settlement</span>
-                  <span className="font-bold text-[#149e23]">Midnight · 00:00 IST</span>
+                  <span className="text-[#6b7280]">Minimum Withdrawal</span>
+                  <span className="font-bold text-[#149e23]">₹{settings.minWithdrawal}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#6b7280]">Direct Team Reward</span>
-                  <span className="font-bold text-[#149e23]">70% Commission</span>
+                  <span className="font-bold text-[#149e23]">{settings.teamCommissionPercent}% Commission</span>
                 </div>
               </div>
             </div>
@@ -750,7 +761,7 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
                   <Download className="w-6 h-6" />
                 </div>
                 <div>
-                  <div className="font-bold text-[#111827]">Install Green EV</div>
+                  <div className="font-bold text-[#111827]">Install {settings.siteName}</div>
                   <div className="text-xs text-[#6b7280]">Quick home-screen access on Android &amp; iOS</div>
                 </div>
               </div>
@@ -765,13 +776,13 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
                 </li>
                 <li className="flex items-start gap-2.5">
                   <CheckCircle2 className="w-4 h-4 text-[#149e23] mt-0.5 shrink-0" />
-                  <span>Launch Green EV directly from your home screen anytime.</span>
+                  <span>Launch {settings.siteName} directly from your home screen anytime.</span>
                 </li>
               </ol>
               <button
                 type="button"
                 onClick={() => {
-                  onNotify('Use your browser menu → Add to Home screen to install Green EV.');
+                  onNotify(`Use your browser menu → Add to Home screen to install ${settings.siteName}.`);
                   onClose();
                 }}
                 className="w-full h-[48px] rounded-2xl green-ev-btn text-white font-bold text-sm"
@@ -786,16 +797,16 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
             <div className="space-y-3 text-sm text-[#374151] leading-relaxed">
               <div className="flex items-center gap-2 text-[#149e23] font-bold">
                 <ShieldCheck className="w-5 h-5" />
-                <span>Green EV Member Agreement</span>
+                <span>{settings.siteName} Member Agreement</span>
               </div>
               <p>
                 1. Members must register with a valid 10-digit Indian mobile number (+91) and keep their login credentials secure.
               </p>
               <p>
-                2. Minimum recharge is ₹290 and minimum withdrawal is ₹200. Withdrawals are processed daily between 7:00 AM and 6:00 PM IST.
+                2. Minimum recharge is ₹{settings.minRecharge} and minimum withdrawal is ₹{settings.minWithdrawal}. Withdrawals are processed daily between {settings.withdrawalTime}.
               </p>
               <p>
-                3. Daily plan earnings are credited at Midnight (00:00 IST). Direct referral rewards of 70% are credited automatically to your withdrawable balance after your invited friend completes their first recharge.
+                3. Direct referral rewards of {settings.teamCommissionPercent}% are credited automatically to your withdrawable balance after your invited friend completes their first recharge.
               </p>
               <button
                 type="button"

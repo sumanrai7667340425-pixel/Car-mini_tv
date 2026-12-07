@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, getStoredToken, setStoredToken } from './api';
+import {
+  api,
+  DEFAULT_SETTINGS,
+  getPendingOrder,
+  getStoredToken,
+  setPendingOrder,
+  setStoredToken,
+} from './api';
 import { ActionSheets } from './components/ActionSheets';
+import { AdminPanel } from './components/AdminPanel';
 import { AuthScreen } from './components/AuthScreen';
 import { BottomNav } from './components/BottomNav';
 import { HomeTab } from './components/HomeTab';
@@ -8,11 +16,19 @@ import { MyTab } from './components/MyTab';
 import { ShareTab } from './components/ShareTab';
 import { TeamTab } from './components/TeamTab';
 import { WelcomeModal } from './components/WelcomeModal';
-import type { ActiveSheet, ActiveTab, PlanItem, UserProfile } from './types';
+import type { ActiveSheet, ActiveTab, PlanItem, SiteSettings, UserProfile } from './types';
+
+function checkIsAdminRoute(): boolean {
+  const p = window.location.pathname.toLowerCase();
+  const h = window.location.hash.toLowerCase();
+  return p === '/admin' || p.startsWith('/admin/') || h === '#admin';
+}
 
 export default function App() {
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(checkIsAdminRoute);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [plans, setPlans] = useState<PlanItem[]>([]);
+  const [settings, setSettings] = useState<SiteSettings>(DEFAULT_SETTINGS);
   const [bootstrapping, setBootstrapping] = useState(true);
   const [activeTab, setActiveTab] = useState<ActiveTab>('home');
   const [showWelcome, setShowWelcome] = useState(false);
@@ -25,20 +41,40 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const syncRoute = () => setIsAdminRoute(checkIsAdminRoute());
+    window.addEventListener('popstate', syncRoute);
+    window.addEventListener('hashchange', syncRoute);
+    return () => {
+      window.removeEventListener('popstate', syncRoute);
+      window.removeEventListener('hashchange', syncRoute);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!toast) return;
-    const t = window.setTimeout(() => setToast(null), 2600);
+    const t = window.setTimeout(() => setToast(null), 3000);
     return () => window.clearTimeout(t);
   }, [toast]);
+
+  const loadPublicConfig = useCallback(async () => {
+    try {
+      const cfg = await api.getConfig();
+      if (cfg.plans) setPlans(cfg.plans);
+      if (cfg.settings) setSettings(cfg.settings);
+    } catch {
+      try {
+        const plansRes = await api.getPlans();
+        setPlans(plansRes.plans);
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
 
   useEffect(() => {
     let mounted = true;
     async function init() {
-      try {
-        const plansRes = await api.getPlans();
-        if (mounted) setPlans(plansRes.plans);
-      } catch {
-        // ignore
-      }
+      await loadPublicConfig();
 
       const token = getStoredToken();
       if (token) {
@@ -58,12 +94,70 @@ export default function App() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [loadPublicConfig]);
+
+  // Automatic WatchPays payment verification & instant wallet credit on payment success
+  const verifyPendingPayment = useCallback(async () => {
+    const pending = getPendingOrder();
+    if (!pending || !user || pending.userId !== user.id) return;
+
+    try {
+      const statusRes = await api.checkWatchPaysStatus(pending.merchant_order_no);
+      if (statusRes.credited || statusRes.status === 'success') {
+        setPendingOrder(null);
+        if (statusRes.user) {
+          setUser(statusRes.user);
+        } else {
+          // On Vercel serverless fallback, credit user's wallet automatically upon confirmed callback
+          const creditedRes = await api.deposit(
+            Number(statusRes.amount || pending.amount),
+            statusRes.order_no || pending.order_no || pending.merchant_order_no
+          );
+          setUser(creditedRes.user);
+        }
+        setActiveSheet((cur) => (cur === 'recharge' ? null : cur));
+        notify(`₹${Number(statusRes.amount || pending.amount).toLocaleString('en-IN')} credited automatically!`);
+      }
+    } catch {
+      // keep polling quietly
+    }
+  }, [user, notify]);
+
+  useEffect(() => {
+    if (!user || isAdminRoute) return;
+
+    verifyPendingPayment();
+    const interval = window.setInterval(verifyPendingPayment, 4000);
+    const onFocus = () => verifyPendingPayment();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') verifyPendingPayment();
+    };
+
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [user, isAdminRoute, verifyPendingPayment]);
+
+  const handleExitAdmin = () => {
+    window.history.pushState({}, '', '/');
+    setIsAdminRoute(false);
+    loadPublicConfig();
+  };
+
+  if (isAdminRoute) {
+    return <AdminPanel onExitAdmin={handleExitAdmin} onConfigChanged={loadPublicConfig} />;
+  }
 
   const handleAuthSuccess = (loggedInUser: UserProfile) => {
     setUser(loggedInUser);
     setActiveTab('home');
-    setShowWelcome(true);
+    if (settings.showWelcomePopup) {
+      setShowWelcome(true);
+    }
   };
 
   const handleLogout = async () => {
@@ -87,12 +181,31 @@ export default function App() {
         <div className="w-16 h-16 rounded-full bg-white shadow-md p-2 flex items-center justify-center">
           <img
             src="/images/green-ev-logo.png"
-            alt="Green EV"
+            alt={settings.siteName}
             className="w-full h-full object-contain rounded-full"
             referrerPolicy="no-referrer"
           />
         </div>
-        <div className="text-sm font-semibold text-[#149e23]">Loading Green EV...</div>
+        <div className="text-sm font-semibold text-[#149e23]">Loading {settings.siteName}...</div>
+      </div>
+    );
+  }
+
+  if (settings.maintenanceMode) {
+    return (
+      <div className="min-h-dvh w-full max-w-[460px] mx-auto bg-white flex flex-col items-center justify-center p-6 text-center gap-3 shadow-sm">
+        <div className="w-16 h-16 rounded-full bg-[#eaf8ea] p-2 flex items-center justify-center">
+          <img
+            src="/images/green-ev-logo.png"
+            alt={settings.siteName}
+            className="w-full h-full object-contain rounded-full"
+            referrerPolicy="no-referrer"
+          />
+        </div>
+        <h1 className="text-lg font-extrabold text-[#111827]">Scheduled Maintenance</h1>
+        <p className="text-sm text-[#6b7280]">
+          {settings.siteName} is currently undergoing maintenance. Please check back shortly.
+        </p>
       </div>
     );
   }
@@ -128,7 +241,8 @@ export default function App() {
           />
 
           <WelcomeModal
-            open={showWelcome}
+            open={showWelcome && settings.showWelcomePopup}
+            settings={settings}
             onClose={() => setShowWelcome(false)}
             onOpenChannel={() => setActiveSheet('channel')}
           />
@@ -138,6 +252,7 @@ export default function App() {
       <ActionSheets
         sheet={activeSheet}
         user={user}
+        settings={settings}
         selectedPlan={selectedPlan}
         onClose={() => setActiveSheet(null)}
         onClosePlan={() => setSelectedPlan(null)}

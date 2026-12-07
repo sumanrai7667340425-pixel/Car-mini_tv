@@ -220,7 +220,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthSuccess, onOpenTer
           <button
             type="submit"
             disabled={loading}
-            className={`w-full h-[52px] rounded-2xl green-ev-btn text-white font-bold text-[15px] tracking-wider transition-all ${
+            className={`w-full h-[52px] rounded-2xl green-ev-btn btn-animated text-white font-bold text-[15px] tracking-wider ${
               loading ? 'opacity-75 cursor-wait' : 'cursor-pointer'
             }`}
           >
