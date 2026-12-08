@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   CreditCard,
   Edit3,
+  Gift,
   KeyRound,
   LayoutDashboard,
   Lock,
@@ -159,6 +160,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onExitAdmin, onConfigCha
     return rows.sort((a, b) => new Date(b.tx.createdAt).getTime() - new Date(a.tx.createdAt).getTime());
   }, [dashboard]);
 
+  const bonusCandidates = useMemo(() => {
+    if (!dashboard) return [];
+    return dashboard.users
+      .filter((u) => {
+        const depositedCount = u.team.members.filter((m) => m.totalRecharge > 0).length;
+        return (
+          u.inviteBonusStatus === 'pending' ||
+          u.inviteBonusStatus === 'approved' ||
+          depositedCount >= 10
+        );
+      })
+      .sort((a, b) => {
+        const rank = (s?: string) => (s === 'pending' ? 0 : s !== 'approved' ? 1 : 2);
+        const depA = a.team.members.filter((m) => m.totalRecharge > 0).length;
+        const depB = b.team.members.filter((m) => m.totalRecharge > 0).length;
+        return rank(a.inviteBonusStatus) - rank(b.inviteBonusStatus) || depB - depA;
+      });
+  }, [dashboard]);
+
   const handleBalanceChange = async (userId: string, sign: 1 | -1) => {
     const entry = balanceInputs[userId] || { amount: '', field: 'withdrawableBalance' };
     const amt = Number(entry.amount);
@@ -265,6 +285,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onExitAdmin, onConfigCha
       const next = await api.adminHandleWithdrawal(userId, txId, action);
       applyDashboard(next);
       showToast(action === 'approve' ? 'Withdrawal marked Success!' : 'Withdrawal rejected & refunded!');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Action failed');
+    }
+  };
+
+  const handleBonusAction = async (userId: string, action: 'approve' | 'reject') => {
+    try {
+      const next = await api.adminHandleBonus(userId, action);
+      applyDashboard(next);
+      showToast(
+        action === 'approve'
+          ? '₹5,000 Invite Bonus approved & credited to withdrawable balance!'
+          : '₹5,000 Invite Bonus request rejected.'
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Action failed');
     }
@@ -475,6 +509,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onExitAdmin, onConfigCha
                     </div>
                   </div>
                   <div className="bg-white rounded-2xl p-4 shadow-sm border border-gray-100">
+                    <div className="text-[11px] font-bold text-[#6b7280] uppercase">₹5,000 Bonus Pending</div>
+                    <div className="text-2xl font-extrabold text-purple-600 mt-1 tabular-nums">
+                      {dashboard.stats.pendingBonusCount || 0}
+                    </div>
+                  </div>
+                  <div className="bg-white rounded-2xl p-4 shadow-sm border border-gray-100">
                     <div className="text-[11px] font-bold text-[#6b7280] uppercase">Active Products</div>
                     <div className="text-2xl font-extrabold text-[#149e23] mt-1 tabular-nums">
                       {dashboard.stats.activePlansCount}
@@ -559,10 +599,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onExitAdmin, onConfigCha
                             <div className="text-xs text-[#6b7280] tabular-nums mt-0.5">
                               +91 {u.phone} · UID: {u.uid} · Invite: {u.inviteCode}
                             </div>
+                            <div className="text-xs font-semibold text-[#149e23] tabular-nums mt-0.5">
+                              Level 1 Team: {u.team.size} members (
+                              {u.team.members.filter((m) => m.totalRecharge > 0).length} deposited) ·
+                              Team Recharge: ₹{u.team.totalRecharge.toLocaleString('en-IN')}
+                              {u.inviteBonusStatus === 'pending' && ' · ₹5,000 Bonus Pending'}
+                              {u.inviteBonusStatus === 'approved' && ' · ₹5,000 Bonus Paid'}
+                            </div>
                             {u.bankDetails && (
                               <div className="text-xs text-[#374151] mt-1">
-                                Bank: {u.bankDetails.holderName} · {u.bankDetails.bankName || 'UPI'} ·{' '}
-                                {u.bankDetails.accountNumber || u.bankDetails.upiId}{' '}
+                                Bank: {u.bankDetails.holderName} · {u.bankDetails.bankName} ·{' '}
+                                {u.bankDetails.accountNumber}{' '}
                                 {u.bankDetails.ifscCode ? `(${u.bankDetails.ifscCode})` : ''}
                               </div>
                             )}
@@ -578,6 +625,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onExitAdmin, onConfigCha
                             <div className="bg-gray-100 px-3 py-1.5 rounded-xl text-[#374151]">
                               Total Dep: ₹{u.totalRecharge.toLocaleString('en-IN')}
                             </div>
+                            {(u.inviteBonusStatus === 'pending' ||
+                              (u.team.members.filter((m) => m.totalRecharge > 0).length >= 10 &&
+                                u.inviteBonusStatus !== 'approved')) && (
+                              <button
+                                type="button"
+                                onClick={() => handleBonusAction(u.id, 'approve')}
+                                className="bg-purple-600 hover:bg-purple-700 text-white px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1"
+                              >
+                                <Gift className="w-3.5 h-3.5" />
+                                <span>Approve ₹5,000 Bonus</span>
+                              </button>
+                            )}
                           </div>
                         </div>
 
@@ -907,15 +966,84 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onExitAdmin, onConfigCha
               </div>
             )}
 
-            {/* FINANCE: WATCHPAYS ORDERS & WITHDRAWALS */}
+            {/* FINANCE: ₹5,000 INVITE BONUS APPROVALS, WATCHPAYS ORDERS & WITHDRAWALS */}
             {section === 'finance' && (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                {/* WatchPays Deposit Orders */}
-                <div className="bg-white rounded-2xl p-4 shadow-sm border border-gray-100 space-y-3">
-                  <div className="flex items-center gap-2 font-extrabold text-sm text-[#111827]">
-                    <Wallet className="w-4 h-4 text-[#149e23]" />
-                    <span>WatchPays Deposit Orders ({dashboard.pendingOrders.length})</span>
+              <div className="space-y-5">
+                {/* ₹5,000 Invite Milestone Bonus Approvals */}
+                <div className="bg-white rounded-2xl p-4 shadow-sm border border-purple-100 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-extrabold text-sm text-[#111827]">
+                      <Gift className="w-4 h-4 text-purple-600" />
+                      <span>₹5,000 Invite Bonus Approvals (10+ Deposited Friends) ({bonusCandidates.length})</span>
+                    </div>
+                    <span className="text-[11px] font-semibold text-[#6b7280]">
+                      Manual admin approval only
+                    </span>
                   </div>
+
+                  {bonusCandidates.length === 0 ? (
+                    <p className="text-xs text-[#6b7280] py-4 text-center">
+                      No users have reached 10 deposited invites or requested the ₹5,000 bonus yet.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {bonusCandidates.map((u) => {
+                        const depCount = u.team.members.filter((m) => m.totalRecharge > 0).length;
+                        return (
+                          <div
+                            key={u.id}
+                            className="p-3.5 rounded-xl bg-[#faf8ff] border border-purple-100 flex items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-extrabold text-[#111827] truncate">
+                                {u.name} (+91 {u.phone})
+                              </div>
+                              <div className="text-[11px] text-[#6b7280] tabular-nums mt-0.5">
+                                Deposited Invites: <strong className="text-[#149e23]">{depCount}/10</strong> (Total:{' '}
+                                {u.team.size}) · Team Recharge: ₹
+                                {u.team.totalRecharge.toLocaleString('en-IN')}
+                              </div>
+                              <div className="text-[11px] font-bold mt-0.5 text-purple-700">
+                                Status: {(u.inviteBonusStatus || 'eligible').toUpperCase()}
+                              </div>
+                            </div>
+                            {u.inviteBonusStatus === 'approved' ? (
+                              <span className="text-xs font-bold text-[#149e23] flex items-center gap-1 shrink-0">
+                                <CheckCircle2 className="w-4 h-4" /> Paid ₹5,000
+                              </span>
+                            ) : (
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleBonusAction(u.id, 'approve')}
+                                  className="h-8 px-3 rounded-lg bg-[#149e23] text-white text-xs font-bold flex items-center gap-1"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                  <span>Approve ₹5,000</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleBonusAction(u.id, 'reject')}
+                                  className="h-8 px-2.5 rounded-lg bg-red-50 text-red-600 text-xs font-bold"
+                                >
+                                  Reject
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                  {/* WatchPays Deposit Orders */}
+                  <div className="bg-white rounded-2xl p-4 shadow-sm border border-gray-100 space-y-3">
+                    <div className="flex items-center gap-2 font-extrabold text-sm text-[#111827]">
+                      <Wallet className="w-4 h-4 text-[#149e23]" />
+                      <span>WatchPays Deposit Orders ({dashboard.pendingOrders.length})</span>
+                    </div>
 
                   {dashboard.pendingOrders.length === 0 ? (
                     <p className="text-xs text-[#6b7280] py-6 text-center">No WatchPays orders yet.</p>
@@ -1024,6 +1152,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onExitAdmin, onConfigCha
                     </div>
                   )}
                 </div>
+              </div>
               </div>
             )}
 

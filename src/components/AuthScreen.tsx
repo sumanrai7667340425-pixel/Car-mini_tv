@@ -21,10 +21,25 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthSuccess, onOpenTer
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const ref = params.get('ref');
-    if (ref) {
-      setInviteCode(ref.toUpperCase());
+    const refFromUrl = (params.get('ref') || '').trim().toUpperCase();
+    if (refFromUrl) {
+      try {
+        sessionStorage.setItem('green_ev_ref_code', refFromUrl);
+      } catch {
+        // ignore
+      }
+      setInviteCode(refFromUrl);
       setMode('register');
+      return;
+    }
+    try {
+      const savedRef = (sessionStorage.getItem('green_ev_ref_code') || '').trim().toUpperCase();
+      if (savedRef) {
+        setInviteCode(savedRef);
+        setMode('register');
+      }
+    } catch {
+      // ignore
     }
   }, []);
 

@@ -50,6 +50,8 @@ export interface UserProfile {
   totalIncome: number;
   fixedIncome: number;
   blocked?: boolean;
+  inviteBonusStatus?: 'none' | 'pending' | 'approved' | 'rejected';
+  inviteBonusRequestedAt?: string | null;
   bankDetails: BankDetails | null;
   collections: PlanPurchase[];
   transactions: TransactionRecord[];
@@ -109,6 +111,7 @@ export interface AdminDashboardData {
     totalWithdrawable: number;
     pendingWithdrawalsCount: number;
     pendingOrdersCount: number;
+    pendingBonusCount: number;
     activePlansCount: number;
   };
 }

@@ -58,6 +58,8 @@ interface UserRecord {
   totalIncome: number;
   fixedIncome: number;
   blocked?: boolean;
+  inviteBonusStatus?: 'none' | 'pending' | 'approved' | 'rejected';
+  inviteBonusRequestedAt?: string | null;
   hasCompletedFirstRecharge: boolean;
   bankDetails: BankDetails | null;
   collections: PlanPurchase[];
@@ -270,8 +272,9 @@ function sanitizePhone(raw: string): string {
 }
 
 function buildUserResponse(user: UserRecord, store: StoreData) {
+  const myCode = user.inviteCode.trim().toUpperCase();
   const teamMembers = store.users
-    .filter((u) => u.referredByCode === user.inviteCode)
+    .filter((u) => (u.referredByCode || '').trim().toUpperCase() === myCode)
     .map((member) => ({
       id: member.id,
       uid: member.uid,
@@ -295,6 +298,8 @@ function buildUserResponse(user: UserRecord, store: StoreData) {
     totalIncome: user.totalIncome,
     fixedIncome: user.fixedIncome,
     blocked: Boolean(user.blocked),
+    inviteBonusStatus: user.inviteBonusStatus || 'none',
+    inviteBonusRequestedAt: user.inviteBonusRequestedAt || null,
     bankDetails: user.bankDetails,
     collections: user.collections,
     transactions: user.transactions,
@@ -324,6 +329,11 @@ function buildAdminDashboard(store: StoreData) {
     0
   );
 
+  const pendingBonusCount = users.filter((u) => {
+    const depositedCount = u.team.members.filter((m) => m.totalRecharge > 0).length;
+    return u.inviteBonusStatus === 'pending' || (depositedCount >= 10 && u.inviteBonusStatus !== 'approved');
+  }).length;
+
   return {
     settings: store.settings,
     plans: store.plans,
@@ -335,6 +345,7 @@ function buildAdminDashboard(store: StoreData) {
       totalWithdrawable: store.users.reduce((s, u) => s + u.withdrawableBalance, 0),
       pendingWithdrawalsCount,
       pendingOrdersCount: store.pendingOrders.filter((o) => o.status === 'pending').length,
+      pendingBonusCount,
       activePlansCount: store.plans.filter((p) => p.active !== false).length,
     },
   };
@@ -423,7 +434,8 @@ async function startServer() {
     if (!user.hasCompletedFirstRecharge) {
       user.hasCompletedFirstRecharge = true;
       if (user.referredByCode) {
-        const referrer = store.users.find((u) => u.inviteCode === user.referredByCode);
+        const refCode = user.referredByCode.trim().toUpperCase();
+        const referrer = store.users.find((u) => u.inviteCode.trim().toUpperCase() === refCode);
         if (referrer) {
           const pct = Number(store.settings.teamCommissionPercent || 10) / 100;
           const commission = Math.round(rounded * pct);
@@ -483,7 +495,9 @@ async function startServer() {
     }
 
     const validReferrer = cleanRef
-      ? store.users.find((u) => u.inviteCode.toUpperCase() === cleanRef)
+      ? store.users.find(
+          (u) => u.inviteCode.trim().toUpperCase() === cleanRef || u.uid.trim() === cleanRef
+        )
       : null;
 
     const { hash, salt } = hashPassword(cleanPassword);
@@ -1070,6 +1084,37 @@ async function startServer() {
     return res.json({ user: buildUserResponse(user, store) });
   });
 
+  // Request ₹5,000 Invite Bonus (10 Deposited Friends Milestone — requires Admin approval, never auto-credited)
+  app.post('/api/team/request-bonus', (req, res) => {
+    const store = loadStore();
+    const user = getAuthUser(req, store);
+    if (!user) return res.status(401).json({ error: 'Unauthorized' });
+
+    const myCode = user.inviteCode.trim().toUpperCase();
+    const depositedInviteCount = store.users.filter(
+      (u) => (u.referredByCode || '').trim().toUpperCase() === myCode && u.totalRecharge > 0
+    ).length;
+
+    if (depositedInviteCount < 10) {
+      return res.status(400).json({
+        error: `Invite ${10 - depositedInviteCount} more deposited ${
+          10 - depositedInviteCount === 1 ? 'friend' : 'friends'
+        } to claim your ₹5,000 bonus! (${depositedInviteCount}/10 completed)`,
+      });
+    }
+    if (user.inviteBonusStatus === 'approved') {
+      return res.status(400).json({ error: '₹5,000 invite bonus already approved & credited.' });
+    }
+    if (user.inviteBonusStatus === 'pending') {
+      return res.json({ user: buildUserResponse(user, store) });
+    }
+
+    user.inviteBonusStatus = 'pending';
+    user.inviteBonusRequestedAt = new Date().toISOString();
+    saveStore(store);
+    return res.json({ user: buildUserResponse(user, store) });
+  });
+
   // ==========================
   // FULL-CONTROL ADMIN PANEL API
   // ==========================
@@ -1290,6 +1335,40 @@ async function startServer() {
     } else {
       tx.status = 'Rejected';
       user.withdrawableBalance += Math.abs(tx.amount);
+    }
+
+    saveStore(store);
+    return res.json(buildAdminDashboard(store));
+  });
+
+  // Admin Approval / Rejection for ₹5,000 10-Friends Invite Bonus
+  app.post('/api/admin/bonus/:userId', (req, res) => {
+    const store = loadStore();
+    if (!isAdminAuthorized(req, store)) {
+      return res.status(401).json({ error: 'Admin unauthorized.' });
+    }
+    const user = store.users.find((u) => u.id === req.params.userId);
+    if (!user) return res.status(404).json({ error: 'User not found.' });
+
+    const action = req.body?.action === 'reject' ? 'reject' : 'approve';
+    if (action === 'approve') {
+      if (user.inviteBonusStatus === 'approved') {
+        return res.json(buildAdminDashboard(store));
+      }
+      user.inviteBonusStatus = 'approved';
+      user.withdrawableBalance += 5000;
+      user.totalIncome += 5000;
+      user.transactions.unshift({
+        id: `tx-${crypto.randomUUID().slice(0, 8)}`,
+        type: 'commission',
+        title: '₹5,000 Invite Bonus (10 Friends · Admin Approved)',
+        amount: 5000,
+        status: 'Success',
+        createdAt: new Date().toISOString(),
+        meta: 'Level 1 invite milestone bonus (withdrawable)',
+      });
+    } else if (user.inviteBonusStatus !== 'approved') {
+      user.inviteBonusStatus = 'rejected';
     }
 
     saveStore(store);

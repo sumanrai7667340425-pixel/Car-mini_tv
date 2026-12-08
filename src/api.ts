@@ -203,8 +203,9 @@ function saveLocalStore(data: LocalStoreData) {
 }
 
 function buildLocalUser(user: LocalStoreData['users'][0], store: LocalStoreData): UserProfile {
+  const myCode = user.inviteCode.trim().toUpperCase();
   const teamMembers = store.users
-    .filter((u) => u.referredByCode === user.inviteCode)
+    .filter((u) => (u.referredByCode || '').trim().toUpperCase() === myCode)
     .map((m) => ({
       id: m.id,
       uid: m.uid,
@@ -227,6 +228,8 @@ function buildLocalUser(user: LocalStoreData['users'][0], store: LocalStoreData)
     totalIncome: user.totalIncome,
     fixedIncome: user.fixedIncome,
     blocked: Boolean(user.blocked),
+    inviteBonusStatus: user.inviteBonusStatus || 'none',
+    inviteBonusRequestedAt: user.inviteBonusRequestedAt || null,
     bankDetails: user.bankDetails,
     collections: user.collections,
     transactions: user.transactions,
@@ -245,6 +248,10 @@ function buildLocalDashboard(store: LocalStoreData): AdminDashboardData {
     (s, u) => s + u.transactions.filter((t) => t.type === 'withdraw' && t.status === 'Processing').length,
     0
   );
+  const pendingBonusCount = users.filter((u) => {
+    const depositedCount = u.team.members.filter((m) => m.totalRecharge > 0).length;
+    return u.inviteBonusStatus === 'pending' || (depositedCount >= 10 && u.inviteBonusStatus !== 'approved');
+  }).length;
   return {
     settings: store.settings,
     plans: store.plans,
@@ -256,6 +263,7 @@ function buildLocalDashboard(store: LocalStoreData): AdminDashboardData {
       totalWithdrawable: store.users.reduce((s, u) => s + u.withdrawableBalance, 0),
       pendingWithdrawalsCount,
       pendingOrdersCount: store.pendingOrders.filter((o) => o.status === 'pending').length,
+      pendingBonusCount,
       activePlansCount: store.plans.filter((p) => p.active !== false).length,
     },
   };
@@ -277,7 +285,8 @@ function localCreditDeposit(store: LocalStoreData, user: LocalStoreData['users']
   if (!user.hasCompletedFirstRecharge) {
     user.hasCompletedFirstRecharge = true;
     if (user.referredByCode) {
-      const ref = store.users.find((u) => u.inviteCode === user.referredByCode);
+      const refCode = user.referredByCode.trim().toUpperCase();
+      const ref = store.users.find((u) => u.inviteCode.trim().toUpperCase() === refCode);
       if (ref) {
         const comm = Math.round((amount * store.settings.teamCommissionPercent) / 100);
         ref.withdrawableBalance += comm;
@@ -326,6 +335,13 @@ function executeLocalApi<T>(endpoint: string, options: RequestInit = {}): T {
       throw new Error('This mobile number is already registered.');
     }
 
+    const cleanRef = inviteCode ? String(inviteCode).trim().toUpperCase() : '';
+    const validRef = cleanRef
+      ? store.users.find(
+          (u) => u.inviteCode.trim().toUpperCase() === cleanRef || u.uid.trim() === cleanRef
+        )
+      : null;
+
     const newUser: LocalStoreData['users'][0] = {
       id: `user-${Math.random().toString(36).slice(2, 9)}`,
       uid: String(Math.floor(100000 + Math.random() * 899999)),
@@ -333,13 +349,15 @@ function executeLocalApi<T>(endpoint: string, options: RequestInit = {}): T {
       phone: cleanPhone,
       password: cleanPass,
       inviteCode: Math.random().toString(36).substring(2, 8).toUpperCase(),
-      referredByCode: inviteCode ? String(inviteCode).trim().toUpperCase() : null,
+      referredByCode: validRef ? validRef.inviteCode : cleanRef || null,
       withdrawableBalance: 0,
       rechargeBalance: 0,
       totalRecharge: 0,
       totalIncome: 0,
       fixedIncome: 0,
       blocked: false,
+      inviteBonusStatus: 'none',
+      inviteBonusRequestedAt: null,
       hasCompletedFirstRecharge: false,
       bankDetails: null,
       collections: [],
@@ -484,6 +502,30 @@ function executeLocalApi<T>(endpoint: string, options: RequestInit = {}): T {
           user.withdrawableBalance += Math.abs(tx.amount);
         } else {
           tx.status = 'Success';
+        }
+        saveLocalStore(store);
+      }
+      return buildLocalDashboard(store) as unknown as T;
+    }
+    if (endpoint.startsWith('/api/admin/bonus/')) {
+      const userId = decodeURIComponent(endpoint.split('/')[4]);
+      const user = store.users.find((u) => u.id === userId);
+      if (user) {
+        if (body.action === 'reject') {
+          if (user.inviteBonusStatus !== 'approved') user.inviteBonusStatus = 'rejected';
+        } else if (user.inviteBonusStatus !== 'approved') {
+          user.inviteBonusStatus = 'approved';
+          user.withdrawableBalance += 5000;
+          user.totalIncome += 5000;
+          user.transactions.unshift({
+            id: `tx-${Math.random().toString(36).slice(2, 8)}`,
+            type: 'commission',
+            title: '₹5,000 Invite Bonus (10 Friends · Admin Approved)',
+            amount: 5000,
+            status: 'Success',
+            createdAt: new Date().toISOString(),
+            meta: 'Level 1 invite milestone bonus (withdrawable)',
+          });
         }
         saveLocalStore(store);
       }
@@ -659,6 +701,27 @@ function executeLocalApi<T>(endpoint: string, options: RequestInit = {}): T {
     }
 
     currentUser.bankDetails = { holderName, bankName, accountNumber, ifscCode };
+    saveLocalStore(store);
+    return { user: buildLocalUser(currentUser, store) } as unknown as T;
+  }
+
+  if (endpoint === '/api/team/request-bonus') {
+    const myCode = currentUser.inviteCode.trim().toUpperCase();
+    const depositedInviteCount = store.users.filter(
+      (u) => (u.referredByCode || '').trim().toUpperCase() === myCode && u.totalRecharge > 0
+    ).length;
+    if (depositedInviteCount < 10) {
+      throw new Error(
+        `Invite ${10 - depositedInviteCount} more deposited ${
+          10 - depositedInviteCount === 1 ? 'friend' : 'friends'
+        } to claim your ₹5,000 bonus! (${depositedInviteCount}/10 completed)`
+      );
+    }
+    if (currentUser.inviteBonusStatus === 'approved') {
+      throw new Error('₹5,000 invite bonus already approved & credited.');
+    }
+    currentUser.inviteBonusStatus = 'pending';
+    currentUser.inviteBonusRequestedAt = new Date().toISOString();
     saveLocalStore(store);
     return { user: buildLocalUser(currentUser, store) } as unknown as T;
   }
@@ -943,9 +1006,17 @@ export const api = {
       { method: 'POST' },
       true
     ),
+  requestInviteBonus: () =>
+    request<{ user: UserProfile }>('/api/team/request-bonus', { method: 'POST' }),
   adminHandleWithdrawal: (userId: string, txId: string, action: 'approve' | 'reject') =>
     request<AdminDashboardData>(
       `/api/admin/withdrawals/${encodeURIComponent(userId)}/${encodeURIComponent(txId)}`,
+      { method: 'POST', body: JSON.stringify({ action }) },
+      true
+    ),
+  adminHandleBonus: (userId: string, action: 'approve' | 'reject') =>
+    request<AdminDashboardData>(
+      `/api/admin/bonus/${encodeURIComponent(userId)}`,
       { method: 'POST', body: JSON.stringify({ action }) },
       true
     ),

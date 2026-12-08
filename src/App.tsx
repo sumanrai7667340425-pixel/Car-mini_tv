@@ -59,6 +59,15 @@ export default function App() {
     [notify]
   );
 
+  const refreshUser = useCallback(async () => {
+    try {
+      const meRes = await api.getMe();
+      setUser(meRes.user);
+    } catch {
+      // ignore transient errors
+    }
+  }, []);
+
   useEffect(() => {
     const syncRoute = () => setIsAdminRoute(checkIsAdminRoute());
     window.addEventListener('popstate', syncRoute);
@@ -281,6 +290,8 @@ export default function App() {
             <TeamTab
               user={user}
               commissionPercent={settings.teamCommissionPercent}
+              onUserUpdated={setUser}
+              onRefresh={refreshUser}
               onNotify={notify}
             />
           )}
@@ -292,6 +303,9 @@ export default function App() {
             activeTab={activeTab}
             onChangeTab={(nextTab) => {
               setActiveTab(nextTab);
+              if (nextTab === 'team' || nextTab === 'my') {
+                refreshUser();
+              }
               window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
             }}
           />
