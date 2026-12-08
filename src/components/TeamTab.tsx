@@ -65,8 +65,10 @@ export const TeamTab: React.FC<TeamTabProps> = ({
     }
   };
 
-  const inviteCount = user.team.size;
-  const depositedInviteCount = user.team.members.filter((m) => m.totalRecharge > 0).length;
+  const members = Array.isArray(user.team?.members) ? user.team.members : [];
+  const inviteCount = typeof user.team?.size === 'number' ? user.team.size : members.length;
+  const teamTotalRecharge = Number(user.team?.totalRecharge || 0);
+  const depositedInviteCount = members.filter((m) => Number(m.totalRecharge || 0) > 0).length;
   const progressCount = Math.min(depositedInviteCount, 10);
   const progressPct = Math.min(100, (progressCount / 10) * 100);
   const remainingNeeded = Math.max(0, 10 - depositedInviteCount);
@@ -96,7 +98,7 @@ export const TeamTab: React.FC<TeamTabProps> = ({
               TEAM RECHARGE
             </div>
             <div className="text-[26px] font-extrabold text-[#111827] mt-1.5 tabular-nums">
-              ₹{user.team.totalRecharge.toLocaleString('en-IN')}
+              ₹{teamTotalRecharge.toLocaleString('en-IN')}
             </div>
           </div>
 
@@ -157,7 +159,7 @@ export const TeamTab: React.FC<TeamTabProps> = ({
               RECHARGE
             </div>
             <div className="text-[22px] font-extrabold tabular-nums mt-0.5">
-              ₹{user.team.totalRecharge.toLocaleString('en-IN')}
+              ₹{teamTotalRecharge.toLocaleString('en-IN')}
             </div>
           </div>
         </div>
@@ -237,11 +239,11 @@ export const TeamTab: React.FC<TeamTabProps> = ({
               LEVEL 1 MEMBERS ({inviteCount})
             </h2>
             <span className="text-[12px] font-bold text-[#149e23] tabular-nums">
-              Total: ₹{user.team.totalRecharge.toLocaleString('en-IN')}
+              Total: ₹{teamTotalRecharge.toLocaleString('en-IN')}
             </span>
           </div>
 
-          {user.team.members.length === 0 ? (
+          {members.length === 0 ? (
             <div className="bg-white rounded-[22px] py-10 px-4 flex flex-col items-center justify-center text-center shadow-[0_2px_12px_rgba(0,0,0,0.03)]">
               <Users className="w-14 h-14 text-[#9ca3af]/65" strokeWidth={1.4} />
               <p className="text-[#6b7280] text-[14.5px] font-medium mt-2.5">No Level 1 members yet</p>
@@ -251,7 +253,7 @@ export const TeamTab: React.FC<TeamTabProps> = ({
             </div>
           ) : (
             <div className="bg-white rounded-[22px] shadow-[0_2px_12px_rgba(0,0,0,0.03)] divide-y divide-gray-100 overflow-hidden">
-              {user.team.members.map((member) => (
+              {members.map((member) => (
                 <div key={member.id} className="p-4 flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <div className="text-[15px] font-bold text-[#111827] truncate">{member.name}</div>
