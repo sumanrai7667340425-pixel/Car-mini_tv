@@ -4,10 +4,11 @@ import type { UserProfile } from '../types';
 
 interface ShareTabProps {
   user: UserProfile;
+  commissionPercent: number;
   onNotify: (msg: string) => void;
 }
 
-export const ShareTab: React.FC<ShareTabProps> = ({ user, onNotify }) => {
+export const ShareTab: React.FC<ShareTabProps> = ({ user, commissionPercent, onNotify }) => {
   const inviteLink = `${window.location.origin}/?ref=${user.inviteCode}`;
 
   const copyText = async (text: string, label: string) => {
@@ -65,11 +66,13 @@ export const ShareTab: React.FC<ShareTabProps> = ({ user, onNotify }) => {
               DIRECT REFERRAL COMMISSION
             </p>
             <div className="flex items-baseline gap-2 mt-1.5">
-              <span className="text-[42px] leading-none font-extrabold tabular-nums">70%</span>
+              <span className="text-[42px] leading-none font-extrabold tabular-nums">
+                {commissionPercent}%
+              </span>
               <span className="text-[18px] font-semibold text-white/95">per invite</span>
             </div>
             <p className="text-[13.5px] leading-relaxed text-white/95 mt-3">
-              Share your link. When a friend joins and completes a recharge, your 70% commission is
+              Share your link. When a friend joins and completes a recharge, your {commissionPercent}% commission is
               credited automatically to your withdrawable balance.
             </p>
           </div>
@@ -184,9 +187,9 @@ export const ShareTab: React.FC<ShareTabProps> = ({ user, onNotify }) => {
                 3
               </div>
               <div>
-                <h3 className="text-[15px] font-bold text-[#111827]">You earn 70%</h3>
+                <h3 className="text-[15px] font-bold text-[#111827]">You earn {commissionPercent}%</h3>
                 <p className="text-[13px] text-[#6b7280] leading-relaxed mt-0.5">
-                  Your 70% commission lands in your withdrawable balance after their first recharge.
+                  Your {commissionPercent}% commission lands in your withdrawable balance after their first recharge.
                 </p>
               </div>
             </div>

@@ -33,13 +33,8 @@ export default async function handler(req: any, res: any) {
     return res.status(405).json({ success: false, error: 'Method not allowed' });
   }
 
-  const merchant_id = readEnv('WATCHPAYS_MERCHANT_ID', 'MERCHANT_ID', 'VITE_WATCHPAYS_MERCHANT_ID');
-  const api_key = readEnv(
-    'WATCHPAYS_API_KEY',
-    'WATCHPAYS_PAYIN_API_KEY',
-    'PAYIN_API_KEY',
-    'VITE_WATCHPAYS_API_KEY'
-  );
+  const merchant_id = readEnv('WATCHPAYS_MERCHANT_ID', 'MERCHANT_ID');
+  const api_key = readEnv('WATCHPAYS_API_KEY', 'WATCHPAYS_PAYIN_API_KEY', 'PAYIN_API_KEY');
 
   if (!merchant_id || !api_key) {
     return res.status(500).json({
@@ -54,8 +49,8 @@ export default async function handler(req: any, res: any) {
     const amountNum = Number(body.amount);
     const userId = String(body.userId || 'guest').trim();
 
-    if (!Number.isFinite(amountNum) || amountNum < 290) {
-      return res.status(400).json({ success: false, error: 'Minimum recharge amount is ₹290.' });
+    if (!Number.isFinite(amountNum) || amountNum < 100) {
+      return res.status(400).json({ success: false, error: 'Minimum recharge amount is ₹100.' });
     }
     if (amountNum > 500000) {
       return res.status(400).json({ success: false, error: 'Maximum single recharge is ₹5,00,000.' });

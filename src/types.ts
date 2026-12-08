@@ -3,7 +3,7 @@ export interface BankDetails {
   bankName: string;
   accountNumber: string;
   ifscCode: string;
-  upiId: string;
+  upiId?: string;
 }
 
 export interface PlanPurchase {

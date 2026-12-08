@@ -29,7 +29,7 @@ interface ActionSheetsProps {
   onNotify: (msg: string) => void;
 }
 
-const RECHARGE_PRESETS = [290, 560, 800, 1400, 2200, 3300];
+const RECHARGE_PRESETS = [100, 290, 560, 800, 1400, 2200];
 
 export const ActionSheets: React.FC<ActionSheetsProps> = ({
   sheet,
@@ -42,14 +42,13 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
   onUserUpdated,
   onNotify,
 }) => {
-  const [depositAmount, setDepositAmount] = useState(String(settings.minRecharge || 290));
+  const [depositAmount, setDepositAmount] = useState(String(settings.minRecharge || 100));
   const [paymentOrder, setPaymentOrder] = useState<WatchPaysOrderResponse | null>(null);
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [holderName, setHolderName] = useState('');
   const [bankName, setBankName] = useState('');
   const [accountNumber, setAccountNumber] = useState('');
   const [ifscCode, setIfscCode] = useState('');
-  const [upiId, setUpiId] = useState('');
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -62,7 +61,6 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
       setBankName(user.bankDetails?.bankName || '');
       setAccountNumber(user.bankDetails?.accountNumber || '');
       setIfscCode(user.bankDetails?.ifscCode || '');
-      setUpiId(user.bankDetails?.upiId || '');
     }
     if (sheet === 'recharge') {
       setPaymentOrder(null);
@@ -159,10 +157,9 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
         bankName,
         accountNumber,
         ifscCode,
-        upiId,
       });
       onUserUpdated(res.user);
-      onNotify('Bank & account details saved!');
+      onNotify('Bank account details saved!');
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save details.');
@@ -450,13 +447,12 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
                 </div>
               </div>
 
-              {user.bankDetails ? (
+              {user.bankDetails && user.bankDetails.accountNumber && user.bankDetails.ifscCode ? (
                 <div className="bg-gray-50 border border-gray-200 rounded-xl p-3.5 flex items-center justify-between gap-2">
                   <div className="text-xs space-y-0.5 min-w-0">
                     <div className="font-bold text-[#111827] truncate">{user.bankDetails.holderName}</div>
                     <div className="text-[#6b7280] truncate">
-                      {user.bankDetails.bankName || 'UPI'} ·{' '}
-                      {user.bankDetails.accountNumber || user.bankDetails.upiId}
+                      {user.bankDetails.bankName} · {user.bankDetails.accountNumber} ({user.bankDetails.ifscCode})
                     </div>
                   </div>
                   <button
@@ -474,7 +470,7 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
                   className="w-full p-3.5 rounded-xl border border-dashed border-[#149e23] bg-[#f4fbf4] text-[#149e23] font-bold text-sm flex items-center justify-center gap-2"
                 >
                   <Building2 className="w-4 h-4" />
-                  <span>Add Bank Account / UPI Details First</span>
+                  <span>Add Bank Account Details First</span>
                 </button>
               )}
 
@@ -529,7 +525,8 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
                   type="text"
                   value={bankName}
                   onChange={(e) => setBankName(e.target.value)}
-                  placeholder="e.g. State Bank of India"
+                  placeholder="e.g. HDFC Bank"
+                  required
                   className="w-full h-11 rounded-xl bg-[#f1f5f1] px-3.5 text-sm outline-none focus:ring-2 focus:ring-[#149e23]/40"
                 />
               </div>
@@ -538,8 +535,9 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
                 <input
                   type="text"
                   value={accountNumber}
-                  onChange={(e) => setAccountNumber(e.target.value)}
+                  onChange={(e) => setAccountNumber(e.target.value.replace(/\D/g, ''))}
                   placeholder="Enter account number"
+                  required
                   className="w-full h-11 rounded-xl bg-[#f1f5f1] px-3.5 text-sm outline-none focus:ring-2 focus:ring-[#149e23]/40 tabular-nums"
                 />
               </div>
@@ -548,19 +546,11 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
                 <input
                   type="text"
                   value={ifscCode}
-                  onChange={(e) => setIfscCode(e.target.value.toUpperCase())}
-                  placeholder="e.g. SBIN0001234"
+                  onChange={(e) => setIfscCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 11))}
+                  placeholder="e.g. HDFC0001234"
+                  required
+                  maxLength={11}
                   className="w-full h-11 rounded-xl bg-[#f1f5f1] px-3.5 text-sm uppercase outline-none focus:ring-2 focus:ring-[#149e23]/40"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-[#6b7280] mb-1">UPI ID (Optional)</label>
-                <input
-                  type="text"
-                  value={upiId}
-                  onChange={(e) => setUpiId(e.target.value)}
-                  placeholder="name@upi"
-                  className="w-full h-11 rounded-xl bg-[#f1f5f1] px-3.5 text-sm outline-none focus:ring-2 focus:ring-[#149e23]/40"
                 />
               </div>
 

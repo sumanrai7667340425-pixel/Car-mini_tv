@@ -1,29 +1,40 @@
 import React, { useEffect, useState } from 'react';
-import { Headphones, Landmark, Send, Wallet } from 'lucide-react';
-import type { ActiveSheet, PlanItem } from '../types';
+import { Clock, Gift, Headphones, Landmark, Send, Wallet } from 'lucide-react';
+import type { ActiveSheet, PlanItem, UserProfile } from '../types';
 
 interface HomeTabProps {
   plans: PlanItem[];
+  user: UserProfile;
+  claimingId: string | null;
   onOpenSheet: (sheet: ActiveSheet) => void;
   onSelectPlan: (plan: PlanItem) => void;
+  onClaimPlan: (purchaseId: string) => void;
 }
 
-function formatCountdown(totalSeconds: number): string {
-  const safe = Math.max(0, totalSeconds);
-  const hrs = Math.floor(safe / 3600);
-  const mins = Math.floor((safe % 3600) / 60);
-  const secs = safe % 60;
+const CLAIM_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+function formatCountdownMs(remainingMs: number): string {
+  const totalSeconds = Math.max(0, Math.ceil(remainingMs / 1000));
+  const hrs = Math.floor(totalSeconds / 3600);
+  const mins = Math.floor((totalSeconds % 3600) / 60);
+  const secs = totalSeconds % 60;
   return [hrs, mins, secs].map((n) => String(n).padStart(2, '0')).join(':');
 }
 
-export const HomeTab: React.FC<HomeTabProps> = ({ plans, onOpenSheet, onSelectPlan }) => {
+export const HomeTab: React.FC<HomeTabProps> = ({
+  plans,
+  user,
+  claimingId,
+  onOpenSheet,
+  onSelectPlan,
+  onClaimPlan,
+}) => {
   const [category, setCategory] = useState<'daily' | 'vip'>('daily');
-  // Start countdown at 03:22:57 matching the video exactly
-  const [secondsLeft, setSecondsLeft] = useState(3 * 3600 + 22 * 60 + 57);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
     const timer = window.setInterval(() => {
-      setSecondsLeft((prev) => (prev > 0 ? prev - 1 : 3 * 3600 + 22 * 60 + 57));
+      setNowMs(Date.now());
     }, 1000);
     return () => window.clearInterval(timer);
   }, []);
@@ -114,71 +125,112 @@ export const HomeTab: React.FC<HomeTabProps> = ({ plans, onOpenSheet, onSelectPl
 
       {/* Product Cards Feed */}
       <div className="px-3.5 pt-3.5 space-y-4">
-        {visiblePlans.map((plan) => (
-          <div
-            key={plan.id}
-            className="bg-white rounded-[22px] p-4 shadow-[0_3px_14px_rgba(16,155,32,0.06)] space-y-3.5"
-          >
-            {/* Card Title */}
-            <h3 className="text-center text-[#149e23] font-extrabold text-[15px] tracking-wide uppercase">
-              {plan.title}
-            </h3>
+        {visiblePlans.map((plan) => {
+          const activePurchase = user.collections.find(
+            (c) => c.planId === plan.id && c.daysClaimed < c.totalDays
+          );
 
-            {/* Product EV Image */}
-            <div className="relative rounded-2xl overflow-hidden bg-[#e7f2e8]">
-              <img
-                src="/images/product-ev.jpg"
-                alt={plan.title}
-                className="w-full aspect-[620/236] object-cover block"
-                referrerPolicy="no-referrer"
-              />
-              {plan.isLimited && (
-                <div className="absolute top-2.5 right-2.5 bg-white/95 backdrop-blur-sm rounded-full px-3 py-1 shadow-md">
-                  <span className="text-[11px] font-extrabold text-[#111827] tracking-wide tabular-nums">
-                    ENDS IN {formatCountdown(secondsLeft)}
-                  </span>
+          const remainingMs =
+            activePurchase && activePurchase.lastClaimedAt
+              ? Math.max(0, Date.parse(activePurchase.lastClaimedAt) + CLAIM_INTERVAL_MS - nowMs)
+              : 0;
+
+          const canClaimNow = Boolean(activePurchase && remainingMs <= 0);
+          const isClaiming = Boolean(activePurchase && claimingId === activePurchase.id);
+
+          return (
+            <div
+              key={plan.id}
+              className="bg-white rounded-[22px] p-4 shadow-[0_3px_14px_rgba(16,155,32,0.06)] space-y-3.5"
+            >
+              {/* Card Title */}
+              <h3 className="text-center text-[#149e23] font-extrabold text-[15px] tracking-wide uppercase">
+                {plan.title}
+              </h3>
+
+              {/* Product EV Image (ENDS IN badge removed) */}
+              <div className="relative rounded-2xl overflow-hidden bg-[#e7f2e8]">
+                <img
+                  src="/images/product-ev.jpg"
+                  alt={plan.title}
+                  className="w-full aspect-[620/236] object-cover block"
+                  referrerPolicy="no-referrer"
+                />
+              </div>
+
+              {/* 4-Column Metrics Box */}
+              <div className="bg-[#f1f9f1] rounded-2xl py-3 px-2 grid grid-cols-4 text-center">
+                <div>
+                  <div className="text-[#149e23] font-extrabold text-[15px] tabular-nums">
+                    ₹{plan.price.toLocaleString('en-IN')}
+                  </div>
+                  <div className="text-[#6b7280] text-[11.5px] font-medium mt-0.5">Price</div>
                 </div>
+                <div>
+                  <div className="text-[#149e23] font-extrabold text-[15px] tabular-nums">
+                    ₹{plan.daily.toLocaleString('en-IN')}
+                  </div>
+                  <div className="text-[#6b7280] text-[11.5px] font-medium mt-0.5">Daily</div>
+                </div>
+                <div>
+                  <div className="text-[#149e23] font-extrabold text-[15px] tabular-nums">
+                    {plan.days}
+                  </div>
+                  <div className="text-[#6b7280] text-[11.5px] font-medium mt-0.5">Days</div>
+                </div>
+                <div>
+                  <div className="text-[#149e23] font-extrabold text-[15px] tabular-nums">
+                    ₹{plan.total.toLocaleString('en-IN')}
+                  </div>
+                  <div className="text-[#6b7280] text-[11.5px] font-medium mt-0.5">Total</div>
+                </div>
+              </div>
+
+              {/* Active Plan Claim / 24h Countdown OR Buy Now CTA */}
+              {activePurchase ? (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-[12px] px-1">
+                    <span className="font-semibold text-[#374151]">
+                      Active Plan · Day {activePurchase.daysClaimed}/{activePurchase.totalDays}
+                    </span>
+                    <span className="font-bold text-[#149e23] tabular-nums">
+                      Claimed ₹{(activePurchase.daysClaimed * activePurchase.dailyIncome).toLocaleString('en-IN')}
+                    </span>
+                  </div>
+
+                  {canClaimNow ? (
+                    <button
+                      type="button"
+                      disabled={isClaiming}
+                      onClick={() => onClaimPlan(activePurchase.id)}
+                      className="w-full h-[48px] rounded-2xl green-ev-btn btn-animated text-white font-bold text-[15px] flex items-center justify-center gap-2 tabular-nums disabled:opacity-60"
+                    >
+                      <Gift className="w-[18px] h-[18px]" strokeWidth={2.2} />
+                      <span>
+                        {isClaiming
+                          ? 'Claiming...'
+                          : `Claim ₹${activePurchase.dailyIncome.toLocaleString('en-IN')}`}
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="w-full h-[48px] rounded-2xl bg-[#eaf8ea] border border-[#149e23]/25 text-[#149e23] font-extrabold text-[15px] flex items-center justify-center gap-2 tabular-nums">
+                      <Clock className="w-[18px] h-[18px]" strokeWidth={2.2} />
+                      <span>Next Claim in {formatCountdownMs(remainingMs)}</span>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onSelectPlan(plan)}
+                  className="w-full h-[48px] rounded-2xl green-ev-btn btn-animated text-white font-bold text-[15px] tabular-nums"
+                >
+                  Buy now (₹{plan.price.toLocaleString('en-IN')})
+                </button>
               )}
             </div>
-
-            {/* 4-Column Metrics Box */}
-            <div className="bg-[#f1f9f1] rounded-2xl py-3 px-2 grid grid-cols-4 text-center">
-              <div>
-                <div className="text-[#149e23] font-extrabold text-[15px] tabular-nums">
-                  ₹{plan.price.toLocaleString('en-IN')}
-                </div>
-                <div className="text-[#6b7280] text-[11.5px] font-medium mt-0.5">Price</div>
-              </div>
-              <div>
-                <div className="text-[#149e23] font-extrabold text-[15px] tabular-nums">
-                  ₹{plan.daily.toLocaleString('en-IN')}
-                </div>
-                <div className="text-[#6b7280] text-[11.5px] font-medium mt-0.5">Daily</div>
-              </div>
-              <div>
-                <div className="text-[#149e23] font-extrabold text-[15px] tabular-nums">
-                  {plan.days}
-                </div>
-                <div className="text-[#6b7280] text-[11.5px] font-medium mt-0.5">Days</div>
-              </div>
-              <div>
-                <div className="text-[#149e23] font-extrabold text-[15px] tabular-nums">
-                  ₹{plan.total.toLocaleString('en-IN')}
-                </div>
-                <div className="text-[#6b7280] text-[11.5px] font-medium mt-0.5">Total</div>
-              </div>
-            </div>
-
-            {/* Buy Now CTA */}
-            <button
-              type="button"
-              onClick={() => onSelectPlan(plan)}
-              className="w-full h-[48px] rounded-2xl green-ev-btn btn-animated text-white font-bold text-[15px] tabular-nums"
-            >
-              Buy now (₹{plan.price.toLocaleString('en-IN')})
-            </button>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

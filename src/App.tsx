@@ -34,11 +34,30 @@ export default function App() {
   const [showWelcome, setShowWelcome] = useState(false);
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>(null);
   const [selectedPlan, setSelectedPlan] = useState<PlanItem | null>(null);
+  const [claimingId, setClaimingId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const notify = useCallback((message: string) => {
     setToast(message);
   }, []);
+
+  const handleClaimPlan = useCallback(
+    async (purchaseId: string) => {
+      setClaimingId(purchaseId);
+      try {
+        const res = await api.claimPlan(purchaseId);
+        setUser(res.user);
+        notify(
+          `₹${res.claimedAmount.toLocaleString('en-IN')} claimed! (Day ${res.daysClaimed}/${res.totalDays})`
+        );
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Unable to claim daily income right now.');
+      } finally {
+        setClaimingId(null);
+      }
+    },
+    [notify]
+  );
 
   useEffect(() => {
     const syncRoute = () => setIsAdminRoute(checkIsAdminRoute());
@@ -96,30 +115,52 @@ export default function App() {
     };
   }, [loadPublicConfig]);
 
-  // Automatic WatchPays payment verification & instant wallet credit on payment success
+  // Automatic WatchPays payment & payout status polling
   const verifyPendingPayment = useCallback(async () => {
-    const pending = getPendingOrder();
-    if (!pending || !user || pending.userId !== user.id) return;
+    if (!user) return;
 
-    try {
-      const statusRes = await api.checkWatchPaysStatus(pending.merchant_order_no);
-      if (statusRes.credited || statusRes.status === 'success') {
-        setPendingOrder(null);
-        if (statusRes.user) {
-          setUser(statusRes.user);
-        } else {
-          // On Vercel serverless fallback, credit user's wallet automatically upon confirmed callback
-          const creditedRes = await api.deposit(
-            Number(statusRes.amount || pending.amount),
-            statusRes.order_no || pending.order_no || pending.merchant_order_no
-          );
-          setUser(creditedRes.user);
+    const pending = getPendingOrder();
+    if (pending && pending.userId === user.id) {
+      try {
+        const statusRes = await api.checkWatchPaysStatus(pending.merchant_order_no);
+        if (statusRes.credited || statusRes.status === 'success') {
+          setPendingOrder(null);
+          if (statusRes.user) {
+            setUser(statusRes.user);
+          } else {
+            const creditedRes = await api.deposit(
+              Number(statusRes.amount || pending.amount),
+              statusRes.order_no || pending.order_no || pending.merchant_order_no
+            );
+            setUser(creditedRes.user);
+          }
+          setActiveSheet((cur) => (cur === 'recharge' ? null : cur));
+          notify(`₹${Number(statusRes.amount || pending.amount).toLocaleString('en-IN')} credited automatically!`);
         }
-        setActiveSheet((cur) => (cur === 'recharge' ? null : cur));
-        notify(`₹${Number(statusRes.amount || pending.amount).toLocaleString('en-IN')} credited automatically!`);
+      } catch {
+        // keep polling quietly
       }
-    } catch {
-      // keep polling quietly
+    }
+
+    // Check any processing WatchPays payouts
+    const pendingPayouts = user.transactions.filter(
+      (t) => t.type === 'withdraw' && t.status === 'Processing' && t.id.startsWith('WD_')
+    );
+    for (const tx of pendingPayouts.slice(0, 3)) {
+      try {
+        const pStatus = await api.checkPayoutStatus(tx.id);
+        if (pStatus.status === 'SUCCESS' || pStatus.status === 'FAILED') {
+          if (pStatus.user) setUser(pStatus.user);
+          notify(
+            pStatus.status === 'SUCCESS'
+              ? `Withdrawal ₹${Math.abs(tx.amount).toLocaleString('en-IN')} completed!`
+              : `Withdrawal ₹${Math.abs(tx.amount).toLocaleString('en-IN')} failed and was refunded.`
+          );
+          break;
+        }
+      } catch {
+        // keep polling quietly
+      }
     }
   }, [user, notify]);
 
@@ -127,7 +168,7 @@ export default function App() {
     if (!user || isAdminRoute) return;
 
     verifyPendingPayment();
-    const interval = window.setInterval(verifyPendingPayment, 4000);
+    const interval = window.setInterval(verifyPendingPayment, 5000);
     const onFocus = () => verifyPendingPayment();
     const onVisibility = () => {
       if (document.visibilityState === 'visible') verifyPendingPayment();
@@ -222,12 +263,27 @@ export default function App() {
           {activeTab === 'home' && (
             <HomeTab
               plans={plans}
+              user={user}
+              claimingId={claimingId}
               onOpenSheet={setActiveSheet}
               onSelectPlan={setSelectedPlan}
+              onClaimPlan={handleClaimPlan}
             />
           )}
-          {activeTab === 'share' && <ShareTab user={user} onNotify={notify} />}
-          {activeTab === 'team' && <TeamTab user={user} onNotify={notify} />}
+          {activeTab === 'share' && (
+            <ShareTab
+              user={user}
+              commissionPercent={settings.teamCommissionPercent}
+              onNotify={notify}
+            />
+          )}
+          {activeTab === 'team' && (
+            <TeamTab
+              user={user}
+              commissionPercent={settings.teamCommissionPercent}
+              onNotify={notify}
+            />
+          )}
           {activeTab === 'my' && (
             <MyTab user={user} onOpenSheet={setActiveSheet} onLogout={handleLogout} />
           )}

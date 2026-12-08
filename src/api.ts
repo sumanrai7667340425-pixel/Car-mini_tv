@@ -83,10 +83,10 @@ export function setPendingOrder(order: StoredPendingOrder | null) {
 
 export const DEFAULT_SETTINGS: SiteSettings = {
   siteName: 'Green EV',
-  minRecharge: 290,
-  minWithdrawal: 200,
+  minRecharge: 100,
+  minWithdrawal: 160,
   withdrawalTime: '7:00 AM - 6:00 PM',
-  teamCommissionPercent: 70,
+  teamCommissionPercent: 10,
   officialChannelUrl: 'https://t.me/GreenEV_Official',
   customerCareHandle: '@GreenEV_Support',
   customerCareUrl: 'https://t.me/GreenEV_Support',
@@ -111,6 +111,7 @@ const DEFAULT_PLANS: PlanItem[] = [
 ];
 
 interface LocalStoreData {
+  settingsVersion?: number;
   users: Array<
     UserProfile & {
       password: string;
@@ -131,14 +132,27 @@ function getLocalStore(): LocalStoreData {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<LocalStoreData>;
       if (Array.isArray(parsed.users)) {
-        return {
+        const mergedSettings: SiteSettings = { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) };
+        let version = parsed.settingsVersion || 1;
+        let migrated = false;
+        if (version < 2) {
+          mergedSettings.minRecharge = 100;
+          mergedSettings.minWithdrawal = 160;
+          mergedSettings.teamCommissionPercent = 10;
+          version = 2;
+          migrated = true;
+        }
+        const hydrated: LocalStoreData = {
+          settingsVersion: version,
           users: parsed.users,
           sessions: parsed.sessions || {},
           adminPassword: parsed.adminPassword || '9546',
           plans: Array.isArray(parsed.plans) && parsed.plans.length ? parsed.plans : DEFAULT_PLANS.map((p) => ({ ...p })),
-          settings: { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) },
+          settings: mergedSettings,
           pendingOrders: Array.isArray(parsed.pendingOrders) ? parsed.pendingOrders : [],
         };
+        if (migrated) saveLocalStore(hydrated);
+        return hydrated;
       }
     }
   } catch {
@@ -146,6 +160,7 @@ function getLocalStore(): LocalStoreData {
   }
 
   const seeded: LocalStoreData = {
+    settingsVersion: 2,
     users: [
       {
         id: 'user-suman-185580',
@@ -507,21 +522,31 @@ function executeLocalApi<T>(endpoint: string, options: RequestInit = {}): T {
     if (!Number.isFinite(amount) || amount < store.settings.minWithdrawal) {
       throw new Error(`Minimum withdrawal amount is ₹${store.settings.minWithdrawal}.`);
     }
-    if (!currentUser.bankDetails) throw new Error('Please save your bank details first.');
+    if (
+      !currentUser.bankDetails ||
+      !currentUser.bankDetails.holderName ||
+      !currentUser.bankDetails.bankName ||
+      !currentUser.bankDetails.accountNumber ||
+      !currentUser.bankDetails.ifscCode
+    ) {
+      throw new Error('Please save your complete Bank Account details first.');
+    }
     if (amount > currentUser.withdrawableBalance) throw new Error('Insufficient withdrawable balance.');
 
-    currentUser.withdrawableBalance -= Math.round(amount);
+    const rounded = Math.round(amount);
+    const txId = String(body.transaction_id || `WD_${Math.floor(Date.now() / 1000)}${Math.floor(10 + Math.random() * 89)}`);
+    currentUser.withdrawableBalance -= rounded;
     currentUser.transactions.unshift({
-      id: `tx-${Math.random().toString(36).slice(2, 8)}`,
+      id: txId,
       type: 'withdraw',
       title: 'Bank Withdrawal',
-      amount: -Math.round(amount),
+      amount: -rounded,
       status: 'Processing',
       createdAt: new Date().toISOString(),
-      meta: currentUser.bankDetails.bankName || currentUser.bankDetails.upiId,
+      meta: `${currentUser.bankDetails.bankName} · ${currentUser.bankDetails.accountNumber} · ${txId}`,
     });
     saveLocalStore(store);
-    return { user: buildLocalUser(currentUser, store) } as unknown as T;
+    return { user: buildLocalUser(currentUser, store), transaction_id: txId } as unknown as T;
   }
 
   if (endpoint === '/api/plans/buy') {
@@ -573,14 +598,67 @@ function executeLocalApi<T>(endpoint: string, options: RequestInit = {}): T {
     return { user: buildLocalUser(currentUser, store) } as unknown as T;
   }
 
+  if (endpoint === '/api/plans/claim') {
+    const purchaseId = String(body.purchaseId || '').trim();
+    const purchase = currentUser.collections.find((c) => c.id === purchaseId);
+    if (!purchase) throw new Error('Active plan not found.');
+    if (purchase.daysClaimed >= purchase.totalDays) {
+      throw new Error('All daily income for this plan has already been claimed.');
+    }
+
+    const CLAIM_INTERVAL_MS = 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    if (purchase.lastClaimedAt) {
+      const elapsed = now - Date.parse(purchase.lastClaimedAt);
+      if (elapsed < CLAIM_INTERVAL_MS) {
+        const remSec = Math.ceil((CLAIM_INTERVAL_MS - elapsed) / 1000);
+        const h = Math.floor(remSec / 3600);
+        const m = Math.floor((remSec % 3600) / 60);
+        throw new Error(`Next claim available in ${String(h).padStart(2, '0')}h ${String(m).padStart(2, '0')}m.`);
+      }
+    }
+
+    purchase.daysClaimed += 1;
+    purchase.lastClaimedAt = new Date(now).toISOString();
+    currentUser.withdrawableBalance += purchase.dailyIncome;
+    currentUser.totalIncome += purchase.dailyIncome;
+    if (purchase.daysClaimed >= purchase.totalDays) {
+      currentUser.fixedIncome = Math.max(0, currentUser.fixedIncome - purchase.dailyIncome);
+    }
+    currentUser.transactions.unshift({
+      id: `tx-${Math.random().toString(36).slice(2, 8)}`,
+      type: 'income',
+      title: `Daily Claim — ${purchase.title}`,
+      amount: purchase.dailyIncome,
+      status: 'Success',
+      createdAt: new Date(now).toISOString(),
+      meta: `Day ${purchase.daysClaimed}/${purchase.totalDays}`,
+    });
+    saveLocalStore(store);
+    return {
+      user: buildLocalUser(currentUser, store),
+      claimedAmount: purchase.dailyIncome,
+      daysClaimed: purchase.daysClaimed,
+      totalDays: purchase.totalDays,
+    } as unknown as T;
+  }
+
   if (endpoint === '/api/account/bank') {
-    currentUser.bankDetails = {
-      holderName: String(body.holderName || ''),
-      bankName: String(body.bankName || ''),
-      accountNumber: String(body.accountNumber || ''),
-      ifscCode: String(body.ifscCode || '').toUpperCase(),
-      upiId: String(body.upiId || ''),
-    };
+    const holderName = String(body.holderName || '').trim();
+    const bankName = String(body.bankName || '').trim();
+    const accountNumber = String(body.accountNumber || '').replace(/\s+/g, '').trim();
+    const ifscCode = String(body.ifscCode || '').trim().toUpperCase();
+
+    if (!holderName) throw new Error('Account holder name is required.');
+    if (!bankName) throw new Error('Bank name is required.');
+    if (!accountNumber || !/^\d{6,24}$/.test(accountNumber)) {
+      throw new Error('Please enter a valid bank account number.');
+    }
+    if (!ifscCode || !/^[A-Z0-9]{11}$/.test(ifscCode)) {
+      throw new Error('Please enter a valid 11-character IFSC code.');
+    }
+
+    currentUser.bankDetails = { holderName, bankName, accountNumber, ifscCode };
     saveLocalStore(store);
     return { user: buildLocalUser(currentUser, store) } as unknown as T;
   }
@@ -638,10 +716,88 @@ export const api = {
   getMe: () => request<{ user: UserProfile }>('/api/me'),
   deposit: (amount: number, utr?: string) =>
     request<{ user: UserProfile }>('/api/wallet/deposit', { method: 'POST', body: JSON.stringify({ amount, utr }) }),
-  withdraw: (amount: number) =>
-    request<{ user: UserProfile }>('/api/wallet/withdraw', { method: 'POST', body: JSON.stringify({ amount }) }),
+  withdraw: async (amount: number): Promise<{ user: UserProfile; transaction_id?: string }> => {
+    const token = getStoredToken();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
+
+    // 1. Try full-stack Express /api/wallet/withdraw first (calls WatchPays Payout directly on server)
+    try {
+      const res = await fetch('/api/wallet/withdraw', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ amount }),
+      });
+      const ct = res.headers.get('content-type') || '';
+      if (ct.includes('application/json') && res.status !== 404) {
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || data.message || 'Withdrawal failed.');
+        return data as { user: UserProfile; transaction_id?: string };
+      }
+    } catch (err) {
+      if (err instanceof Error && !err.message.includes('Failed to fetch') && !err.message.includes('NetworkError')) {
+        throw err;
+      }
+    }
+
+    // 2. On static Vercel deployment: validate locally, then invoke live Vercel /api/watchpays/payout serverless function
+    const store = getLocalStore();
+    const userId = token ? store.sessions[token] : null;
+    const currentUser = userId ? store.users.find((u) => u.id === userId) : null;
+    if (!currentUser) throw new Error('Unauthorized');
+    if (!Number.isFinite(amount) || amount < store.settings.minWithdrawal) {
+      throw new Error(`Minimum withdrawal amount is ₹${store.settings.minWithdrawal}.`);
+    }
+    if (
+      !currentUser.bankDetails ||
+      !currentUser.bankDetails.holderName ||
+      !currentUser.bankDetails.bankName ||
+      !currentUser.bankDetails.accountNumber ||
+      !currentUser.bankDetails.ifscCode
+    ) {
+      throw new Error('Please save your complete Bank Account details first.');
+    }
+    if (amount > currentUser.withdrawableBalance) {
+      throw new Error('Insufficient withdrawable balance.');
+    }
+
+    const payoutRes = await fetch('/api/watchpays/payout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        amount: Math.round(amount),
+        account_number: currentUser.bankDetails.accountNumber,
+        ifsc: currentUser.bankDetails.ifscCode,
+        name: currentUser.bankDetails.holderName,
+        bank_name: currentUser.bankDetails.bankName,
+      }),
+    });
+    const payoutText = await payoutRes.text();
+    let payoutData: any = {};
+    try {
+      payoutData = JSON.parse(payoutText);
+    } catch {
+      throw new Error('Payout gateway API unavailable. Please verify server deployment.');
+    }
+    if (!payoutRes.ok || String(payoutData?.status).toLowerCase() !== 'success') {
+      throw new Error(payoutData?.message || payoutData?.error || 'WatchPays payout request failed.');
+    }
+
+    return executeLocalApi<{ user: UserProfile; transaction_id?: string }>('/api/wallet/withdraw', {
+      method: 'POST',
+      body: JSON.stringify({
+        amount: Math.round(amount),
+        transaction_id: payoutData.transaction_id || payoutData?.data?.transaction_id,
+      }),
+    });
+  },
   buyPlan: (planId: string) =>
     request<{ user: UserProfile }>('/api/plans/buy', { method: 'POST', body: JSON.stringify({ planId }) }),
+  claimPlan: (purchaseId: string) =>
+    request<{ user: UserProfile; claimedAmount: number; daysClaimed: number; totalDays: number }>(
+      '/api/plans/claim',
+      { method: 'POST', body: JSON.stringify({ purchaseId }) }
+    ),
   saveBank: (details: BankDetails) =>
     request<{ user: UserProfile }>('/api/account/bank', { method: 'POST', body: JSON.stringify(details) }),
 
@@ -702,6 +858,55 @@ export const api = {
       }
     }
     return { status: 'pending', credited: false };
+  },
+
+  // Poll WatchPays payout callback status and reconcile local state on Vercel
+  checkPayoutStatus: async (
+    transactionId: string
+  ): Promise<{ status: 'SUCCESS' | 'FAILED' | 'PROCESSING' | 'UNKNOWN'; user?: UserProfile }> => {
+    for (const url of [
+      `/api/watchpays/payout-status/${encodeURIComponent(transactionId)}`,
+      `/api/watchpays/payout-status?transaction_id=${encodeURIComponent(transactionId)}`,
+    ]) {
+      try {
+        const res = await fetch(url);
+        const ct = res.headers.get('content-type') || '';
+        if (res.ok && ct.includes('application/json')) {
+          const data = await res.json();
+          const st = String(data?.status || 'PROCESSING').toUpperCase() as
+            | 'SUCCESS'
+            | 'FAILED'
+            | 'PROCESSING'
+            | 'UNKNOWN';
+          if (data?.user) {
+            return { status: st, user: data.user };
+          }
+          if (st === 'SUCCESS' || st === 'FAILED') {
+            const store = getLocalStore();
+            const token = getStoredToken();
+            const uid = token ? store.sessions[token] : null;
+            const user = uid ? store.users.find((u) => u.id === uid) : null;
+            if (user) {
+              const tx = user.transactions.find((t) => t.id === transactionId && t.type === 'withdraw');
+              if (tx && tx.status === 'Processing') {
+                if (st === 'SUCCESS') {
+                  tx.status = 'Success';
+                } else {
+                  tx.status = 'Rejected';
+                  user.withdrawableBalance += Math.abs(tx.amount);
+                }
+                saveLocalStore(store);
+              }
+              return { status: st, user: buildLocalUser(user, store) };
+            }
+          }
+          return { status: st };
+        }
+      } catch {
+        // try next
+      }
+    }
+    return { status: 'PROCESSING' };
   },
 
   // Admin Panel APIs

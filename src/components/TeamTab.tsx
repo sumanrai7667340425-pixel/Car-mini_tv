@@ -4,10 +4,11 @@ import type { UserProfile } from '../types';
 
 interface TeamTabProps {
   user: UserProfile;
+  commissionPercent: number;
   onNotify: (msg: string) => void;
 }
 
-export const TeamTab: React.FC<TeamTabProps> = ({ user, onNotify }) => {
+export const TeamTab: React.FC<TeamTabProps> = ({ user, commissionPercent, onNotify }) => {
   const handleCopyCode = async () => {
     try {
       await navigator.clipboard.writeText(user.inviteCode);
@@ -90,7 +91,7 @@ export const TeamTab: React.FC<TeamTabProps> = ({ user, onNotify }) => {
             <div className="min-w-0">
               <div className="text-[17px] font-extrabold leading-snug">Level 1 Team</div>
               <div className="text-[12.5px] text-white/90 mt-0.5 tabular-nums">
-                70% commission · {user.team.size} {user.team.size === 1 ? 'member' : 'members'}
+                {commissionPercent}% commission · {user.team.size} {user.team.size === 1 ? 'member' : 'members'}
               </div>
             </div>
           </div>

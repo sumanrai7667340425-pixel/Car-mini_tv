@@ -17,7 +17,7 @@ interface BankDetails {
   bankName: string;
   accountNumber: string;
   ifscCode: string;
-  upiId: string;
+  upiId?: string;
 }
 
 interface PlanPurchase {
@@ -101,6 +101,7 @@ interface SiteSettings {
 }
 
 interface StoreData {
+  settingsVersion?: number;
   users: UserRecord[];
   sessions: Record<string, string>;
   adminSessions: Record<string, boolean>;
@@ -128,10 +129,10 @@ const DEFAULT_PLANS: PlanCatalogItem[] = [
 
 const DEFAULT_SETTINGS: SiteSettings = {
   siteName: 'Green EV',
-  minRecharge: 290,
-  minWithdrawal: 200,
+  minRecharge: 100,
+  minWithdrawal: 160,
   withdrawalTime: '7:00 AM - 6:00 PM',
-  teamCommissionPercent: 70,
+  teamCommissionPercent: 10,
   officialChannelUrl: 'https://t.me/GreenEV_Official',
   customerCareHandle: '@GreenEV_Support',
   customerCareUrl: 'https://t.me/GreenEV_Support',
@@ -202,6 +203,13 @@ function loadStore(): StoreData {
         } else {
           parsed.settings = { ...DEFAULT_SETTINGS, ...parsed.settings };
         }
+        if ((parsed.settingsVersion || 1) < 2) {
+          parsed.settings.minRecharge = 100;
+          parsed.settings.minWithdrawal = 160;
+          parsed.settings.teamCommissionPercent = 10;
+          parsed.settingsVersion = 2;
+          mutated = true;
+        }
         const hydrated = parsed as StoreData;
         if (mutated) saveStore(hydrated);
         return hydrated;
@@ -214,6 +222,7 @@ function loadStore(): StoreData {
   const { hash, salt } = hashPassword('123456');
   const adm = hashPassword(process.env.ADMIN_PANEL_PASSWORD || '9546');
   const seeded: StoreData = {
+    settingsVersion: 2,
     users: [
       {
         id: 'user-suman-185580',
@@ -366,6 +375,32 @@ async function startServer() {
     return crypto.createHash('md5').update(signStr).digest('hex');
   }
 
+  function generateWatchPaysPayoutSignature(
+    params: {
+      account_number: string;
+      amount: string;
+      bank_name: string;
+      callback_url: string;
+      ifsc: string;
+      merchant_id: string;
+      name: string;
+      transaction_id: string;
+    },
+    payoutKey: string
+  ): string {
+    const signStr =
+      params.account_number +
+      params.amount +
+      params.bank_name +
+      params.callback_url +
+      params.ifsc +
+      params.merchant_id +
+      params.name +
+      params.transaction_id +
+      payoutKey;
+    return crypto.createHash('md5').update(signStr).digest('hex');
+  }
+
   function creditUserDeposit(
     store: StoreData,
     user: UserRecord,
@@ -390,7 +425,7 @@ async function startServer() {
       if (user.referredByCode) {
         const referrer = store.users.find((u) => u.inviteCode === user.referredByCode);
         if (referrer) {
-          const pct = Number(store.settings.teamCommissionPercent || 70) / 100;
+          const pct = Number(store.settings.teamCommissionPercent || 10) / 100;
           const commission = Math.round(rounded * pct);
           referrer.withdrawableBalance += commission;
           referrer.totalIncome += commission;
@@ -548,13 +583,8 @@ async function startServer() {
   };
 
   app.post('/api/watchpays/create', async (req, res) => {
-    const merchant_id = readEnv('WATCHPAYS_MERCHANT_ID', 'MERCHANT_ID', 'VITE_WATCHPAYS_MERCHANT_ID');
-    const api_key = readEnv(
-      'WATCHPAYS_API_KEY',
-      'WATCHPAYS_PAYIN_API_KEY',
-      'PAYIN_API_KEY',
-      'VITE_WATCHPAYS_API_KEY'
-    );
+    const merchant_id = readEnv('WATCHPAYS_MERCHANT_ID', 'MERCHANT_ID');
+    const api_key = readEnv('WATCHPAYS_API_KEY', 'WATCHPAYS_PAYIN_API_KEY', 'PAYIN_API_KEY');
     if (!merchant_id || !api_key) {
       return res.status(500).json({
         success: false,
@@ -564,7 +594,7 @@ async function startServer() {
     }
 
     const store = loadStore();
-    const minRecharge = Number(store.settings.minRecharge || 290);
+    const minRecharge = Number(store.settings.minRecharge || 100);
     const amount = Number(req.body?.amount);
     const userId = String(req.body?.userId || 'guest').trim();
     if (!Number.isFinite(amount) || amount < minRecharge) {
@@ -705,7 +735,7 @@ async function startServer() {
     const user = getAuthUser(req, store);
     if (!user) return res.status(401).json({ error: 'Unauthorized' });
 
-    const minRecharge = Number(store.settings.minRecharge || 290);
+    const minRecharge = Number(store.settings.minRecharge || 100);
     const amount = Number(req.body?.amount);
     const utr = String(req.body?.utr || '').trim();
     if (!Number.isFinite(amount) || amount < minRecharge) {
@@ -721,37 +751,180 @@ async function startServer() {
     return res.json({ user: buildUserResponse(user, store) });
   });
 
-  app.post('/api/wallet/withdraw', (req, res) => {
+  // WatchPays Payout Withdrawal
+  app.post('/api/wallet/withdraw', async (req, res) => {
     const store = loadStore();
     const user = getAuthUser(req, store);
     if (!user) return res.status(401).json({ error: 'Unauthorized' });
 
-    const minWithdrawal = Number(store.settings.minWithdrawal || 200);
+    const minWithdrawal = Number(store.settings.minWithdrawal || 160);
     const amount = Number(req.body?.amount);
     if (!Number.isFinite(amount) || amount < minWithdrawal) {
       return res.status(400).json({ error: `Minimum withdrawal amount is ₹${minWithdrawal}.` });
     }
-    if (!user.bankDetails || (!user.bankDetails.accountNumber && !user.bankDetails.upiId)) {
-      return res.status(400).json({ error: 'Please save your bank or UPI details in Account Information first.' });
+    if (amount > 500000) {
+      return res.status(400).json({ error: 'Maximum single withdrawal is ₹5,00,000.' });
+    }
+    if (
+      !user.bankDetails ||
+      !user.bankDetails.holderName ||
+      !user.bankDetails.bankName ||
+      !user.bankDetails.accountNumber ||
+      !user.bankDetails.ifscCode
+    ) {
+      return res.status(400).json({
+        error: 'Please save your complete Bank Account details (Name, Bank, Account No, IFSC) first.',
+      });
     }
     if (amount > user.withdrawableBalance) {
       return res.status(400).json({ error: 'Insufficient withdrawable balance.' });
     }
 
-    const rounded = Math.round(amount);
-    user.withdrawableBalance -= rounded;
-    user.transactions.unshift({
-      id: `tx-${crypto.randomUUID().slice(0, 8)}`,
-      type: 'withdraw',
-      title: 'Bank Withdrawal',
-      amount: -rounded,
-      status: 'Processing',
-      createdAt: new Date().toISOString(),
-      meta: user.bankDetails.bankName || user.bankDetails.upiId,
-    });
+    const merchant_id = readEnv('WATCHPAYS_MERCHANT_ID', 'MERCHANT_ID');
+    const payout_key = readEnv('WATCHPAYS_PAYOUT_API_KEY', 'WATCHPAYS_PAYOUT_KEY', 'PAYOUT_API_KEY', 'PAYOUT_KEY');
+    if (!merchant_id || !payout_key) {
+      return res.status(500).json({
+        error:
+          'WatchPays payout credentials missing. Add WATCHPAYS_MERCHANT_ID and WATCHPAYS_PAYOUT_API_KEY in Environment Variables and redeploy.',
+      });
+    }
 
-    saveStore(store);
-    return res.json({ user: buildUserResponse(user, store) });
+    const rounded = Math.round(amount);
+    const amountStr = String(rounded);
+    const transaction_id = `WD_${Math.floor(Date.now() / 1000)}${Math.floor(10 + Math.random() * 89)}`;
+    const account_number = user.bankDetails.accountNumber.replace(/\s+/g, '').trim();
+    const ifsc = user.bankDetails.ifscCode.trim().toUpperCase();
+    const name = user.bankDetails.holderName.trim();
+    const bank_name = user.bankDetails.bankName.trim();
+
+    const proto = (req.headers['x-forwarded-proto'] as string)?.split(',')[0]?.trim() || req.protocol || 'https';
+    const host = (req.headers['x-forwarded-host'] as string)?.split(',')[0]?.trim() || req.get('host');
+    const callback_url = `${proto}://${host}/api/watchpays/payout-callback`;
+
+    const signature = generateWatchPaysPayoutSignature(
+      {
+        account_number,
+        amount: amountStr,
+        bank_name,
+        callback_url,
+        ifsc,
+        merchant_id,
+        name,
+        transaction_id,
+      },
+      payout_key
+    );
+
+    try {
+      const formBody = new URLSearchParams({
+        merchant_id,
+        amount: amountStr,
+        transaction_id,
+        account_number,
+        ifsc,
+        name,
+        bank_name,
+        callback_url,
+        signature,
+      });
+
+      const wpRes = await fetch('http://api.watchpays.com/payout/payment', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: formBody.toString(),
+      });
+      const wpText = await wpRes.text();
+      let wpData: any = {};
+      try {
+        wpData = JSON.parse(wpText);
+      } catch {
+        return res.status(502).json({ error: `Invalid WatchPays payout response (HTTP ${wpRes.status}).` });
+      }
+
+      if (!wpData || String(wpData.status).toLowerCase() !== 'success') {
+        return res.status(400).json({
+          error: wpData?.message || wpData?.error || 'WatchPays payout request failed.',
+        });
+      }
+
+      const finalTxId = String(wpData?.data?.transaction_id || transaction_id);
+      user.withdrawableBalance -= rounded;
+      user.transactions.unshift({
+        id: finalTxId,
+        type: 'withdraw',
+        title: 'Bank Withdrawal',
+        amount: -rounded,
+        status: 'Processing',
+        createdAt: new Date().toISOString(),
+        meta: `${bank_name} · ${account_number} · ${finalTxId}`,
+      });
+
+      saveStore(store);
+      return res.json({
+        user: buildUserResponse(user, store),
+        transaction_id: finalTxId,
+        payout: wpData.data || null,
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to reach WatchPays payout gateway.',
+      });
+    }
+  });
+
+  // WatchPays Payout Callback Webhook (JSON payload)
+  const handleWatchPaysPayoutCallback = (req: express.Request, res: express.Response) => {
+    const { merchant_id, transaction_id, status } = req.body || {};
+    if (!transaction_id || !status) {
+      return res.status(400).send('invalid');
+    }
+
+    const expectedMerchantId = readEnv('WATCHPAYS_MERCHANT_ID', 'MERCHANT_ID');
+    if (expectedMerchantId && merchant_id && String(merchant_id).trim() !== expectedMerchantId) {
+      return res.status(403).send('invalid merchant');
+    }
+
+    const store = loadStore();
+    const txId = String(transaction_id).trim();
+    const normalized = String(status).toUpperCase();
+
+    for (const user of store.users) {
+      const tx = user.transactions.find((t) => t.id === txId && t.type === 'withdraw');
+      if (tx) {
+        if (tx.status === 'Processing') {
+          if (normalized === 'SUCCESS') {
+            tx.status = 'Success';
+            saveStore(store);
+          } else if (normalized === 'FAILED') {
+            tx.status = 'Rejected';
+            user.withdrawableBalance += Math.abs(tx.amount);
+            saveStore(store);
+          }
+        }
+        break;
+      }
+    }
+
+    return res.status(200).send('success');
+  };
+
+  app.post('/api/watchpays/payout-callback', handleWatchPaysPayoutCallback);
+  app.post('/payout-callback', handleWatchPaysPayoutCallback);
+
+  app.get('/api/watchpays/payout-status/:transactionId', (req, res) => {
+    const store = loadStore();
+    const txId = String(req.params.transactionId || '').trim();
+    for (const user of store.users) {
+      const tx = user.transactions.find((t) => t.id === txId && t.type === 'withdraw');
+      if (tx) {
+        return res.json({
+          transaction_id: txId,
+          status: tx.status === 'Success' ? 'SUCCESS' : tx.status === 'Rejected' ? 'FAILED' : 'PROCESSING',
+          user: buildUserResponse(user, store),
+        });
+      }
+    }
+    return res.json({ transaction_id: txId, status: 'UNKNOWN' });
   });
 
   app.post('/api/plans/buy', (req, res) => {
@@ -813,6 +986,62 @@ async function startServer() {
     return res.json({ user: buildUserResponse(user, store), purchase });
   });
 
+  // Daily Plan Income Claim (24-hour cooldown cycle for totalDays)
+  app.post('/api/plans/claim', (req, res) => {
+    const store = loadStore();
+    const user = getAuthUser(req, store);
+    if (!user) return res.status(401).json({ error: 'Unauthorized' });
+
+    const purchaseId = String(req.body?.purchaseId || '').trim();
+    const purchase = user.collections.find((c) => c.id === purchaseId);
+    if (!purchase) {
+      return res.status(404).json({ error: 'Active plan not found.' });
+    }
+    if (purchase.daysClaimed >= purchase.totalDays) {
+      return res.status(400).json({ error: 'All daily income for this plan has already been claimed.' });
+    }
+
+    const CLAIM_INTERVAL_MS = 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    if (purchase.lastClaimedAt) {
+      const elapsed = now - Date.parse(purchase.lastClaimedAt);
+      if (elapsed < CLAIM_INTERVAL_MS) {
+        const remainingSec = Math.ceil((CLAIM_INTERVAL_MS - elapsed) / 1000);
+        const hrs = Math.floor(remainingSec / 3600);
+        const mins = Math.floor((remainingSec % 3600) / 60);
+        return res.status(400).json({
+          error: `Next claim available in ${String(hrs).padStart(2, '0')}h ${String(mins).padStart(2, '0')}m.`,
+        });
+      }
+    }
+
+    purchase.daysClaimed += 1;
+    purchase.lastClaimedAt = new Date(now).toISOString();
+    user.withdrawableBalance += purchase.dailyIncome;
+    user.totalIncome += purchase.dailyIncome;
+    if (purchase.daysClaimed >= purchase.totalDays) {
+      user.fixedIncome = Math.max(0, user.fixedIncome - purchase.dailyIncome);
+    }
+
+    user.transactions.unshift({
+      id: `tx-${crypto.randomUUID().slice(0, 8)}`,
+      type: 'income',
+      title: `Daily Claim — ${purchase.title}`,
+      amount: purchase.dailyIncome,
+      status: 'Success',
+      createdAt: new Date(now).toISOString(),
+      meta: `Day ${purchase.daysClaimed}/${purchase.totalDays}`,
+    });
+
+    saveStore(store);
+    return res.json({
+      user: buildUserResponse(user, store),
+      claimedAmount: purchase.dailyIncome,
+      daysClaimed: purchase.daysClaimed,
+      totalDays: purchase.totalDays,
+    });
+  });
+
   app.post('/api/account/bank', (req, res) => {
     const store = loadStore();
     const user = getAuthUser(req, store);
@@ -820,18 +1049,23 @@ async function startServer() {
 
     const holderName = String(req.body?.holderName || '').trim();
     const bankName = String(req.body?.bankName || '').trim();
-    const accountNumber = String(req.body?.accountNumber || '').trim();
+    const accountNumber = String(req.body?.accountNumber || '').replace(/\s+/g, '').trim();
     const ifscCode = String(req.body?.ifscCode || '').trim().toUpperCase();
-    const upiId = String(req.body?.upiId || '').trim();
 
     if (!holderName) {
       return res.status(400).json({ error: 'Account holder name is required.' });
     }
-    if (!accountNumber && !upiId) {
-      return res.status(400).json({ error: 'Enter either Bank Account Number or UPI ID.' });
+    if (!bankName) {
+      return res.status(400).json({ error: 'Bank name is required.' });
+    }
+    if (!accountNumber || !/^\d{6,24}$/.test(accountNumber)) {
+      return res.status(400).json({ error: 'Please enter a valid bank account number.' });
+    }
+    if (!ifscCode || !/^[A-Z0-9]{11}$/.test(ifscCode)) {
+      return res.status(400).json({ error: 'Please enter a valid 11-character IFSC code.' });
     }
 
-    user.bankDetails = { holderName, bankName, accountNumber, ifscCode, upiId };
+    user.bankDetails = { holderName, bankName, accountNumber, ifscCode };
     saveStore(store);
     return res.json({ user: buildUserResponse(user, store) });
   });
