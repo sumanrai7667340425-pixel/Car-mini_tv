@@ -9,21 +9,26 @@ import {
   Smartphone,
   Zap,
 } from 'lucide-react';
-import type { ActiveSheet, UserProfile } from '../types';
+import type { ActiveSheet, SiteSettings, UserProfile } from '../types';
 
 interface MyTabProps {
   user: UserProfile;
+  settings: SiteSettings;
   onOpenSheet: (sheet: ActiveSheet) => void;
   onLogout: () => void;
 }
 
-export const MyTab: React.FC<MyTabProps> = ({ user, onOpenSheet, onLogout }) => {
+export const MyTab: React.FC<MyTabProps> = ({ user, settings, onOpenSheet, onLogout }) => {
+  const customerCareUrl = settings.customerCareUrl || 'https://t.me/Green_EV_india';
+  const customerCareHandle = settings.customerCareHandle || '@Green_EV_india';
+
   const quickActions: Array<{
     key: string;
     title: string;
     subtitle: string;
     icon: React.ReactNode;
-    onClick: () => void;
+    href?: string;
+    onClick?: () => void;
   }> = [
     {
       key: 'account',
@@ -35,9 +40,9 @@ export const MyTab: React.FC<MyTabProps> = ({ user, onOpenSheet, onLogout }) => 
     {
       key: 'customer-care',
       title: 'Customer Care',
-      subtitle: '24/7 support and help desk',
+      subtitle: `${customerCareHandle} · Telegram Chat`,
       icon: <Headphones className="w-5 h-5 text-[#149e23]" strokeWidth={2} />,
-      onClick: () => onOpenSheet('online'),
+      href: customerCareUrl,
     },
     {
       key: 'transactions',
@@ -160,27 +165,51 @@ export const MyTab: React.FC<MyTabProps> = ({ user, onOpenSheet, onLogout }) => 
           <h2 className="text-[17px] font-extrabold text-[#111827] mb-3 ml-1">Quick Actions</h2>
 
           <div className="bg-white rounded-[24px] shadow-[0_2px_12px_rgba(0,0,0,0.03)] divide-y divide-gray-100 overflow-hidden">
-            {quickActions.map((item) => (
-              <button
-                key={item.key}
-                type="button"
-                onClick={item.onClick}
-                className="w-full px-4 py-3.5 flex items-center justify-between gap-3.5 text-left active:bg-green-50/60 hover:bg-gray-50/70 transition-colors"
-              >
-                <div className="w-11 h-11 rounded-2xl bg-[#eaf8ea] flex items-center justify-center shrink-0">
-                  {item.icon}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-[15px] font-bold text-[#111827] leading-snug">
-                    {item.title}
+            {quickActions.map((item) => {
+              const rowClass =
+                'w-full px-4 py-3.5 flex items-center justify-between gap-3.5 text-left active:bg-green-50/60 hover:bg-gray-50/70 transition-colors';
+              const content = (
+                <>
+                  <div className="w-11 h-11 rounded-2xl bg-[#eaf8ea] flex items-center justify-center shrink-0">
+                    {item.icon}
                   </div>
-                  <div className="text-[12.5px] text-[#6b7280] leading-snug mt-0.5 truncate">
-                    {item.subtitle}
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[15px] font-bold text-[#111827] leading-snug">
+                      {item.title}
+                    </div>
+                    <div className="text-[12.5px] text-[#6b7280] leading-snug mt-0.5 truncate">
+                      {item.subtitle}
+                    </div>
                   </div>
-                </div>
-                <ChevronRight className="w-5 h-5 text-[#9ca3af] shrink-0" strokeWidth={2} />
-              </button>
-            ))}
+                  <ChevronRight className="w-5 h-5 text-[#9ca3af] shrink-0" strokeWidth={2} />
+                </>
+              );
+
+              if (item.href) {
+                return (
+                  <a
+                    key={item.key}
+                    href={item.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={rowClass}
+                  >
+                    {content}
+                  </a>
+                );
+              }
+
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={item.onClick}
+                  className={rowClass}
+                >
+                  {content}
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>

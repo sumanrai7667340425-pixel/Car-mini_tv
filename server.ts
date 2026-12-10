@@ -92,6 +92,7 @@ interface SiteSettings {
   siteName: string;
   minRecharge: number;
   minWithdrawal: number;
+  withdrawalFeePercent: number;
   withdrawalTime: string;
   teamCommissionPercent: number;
   officialChannelUrl: string;
@@ -133,11 +134,12 @@ const DEFAULT_SETTINGS: SiteSettings = {
   siteName: 'Green EV',
   minRecharge: 100,
   minWithdrawal: 160,
+  withdrawalFeePercent: 25,
   withdrawalTime: '7:00 AM - 6:00 PM',
   teamCommissionPercent: 10,
-  officialChannelUrl: 'https://t.me/GreenEV_Official',
-  customerCareHandle: '@GreenEV_Support',
-  customerCareUrl: 'https://t.me/GreenEV_Support',
+  officialChannelUrl: 'https://t.me/+VTaItINBDsJmOTBl',
+  customerCareHandle: '@Green_EV_india',
+  customerCareUrl: 'https://t.me/Green_EV_india',
   supportHours: '7:00 AM – 6:00 PM IST',
   showWelcomePopup: true,
   maintenanceMode: false,
@@ -212,6 +214,14 @@ function loadStore(): StoreData {
           parsed.settingsVersion = 2;
           mutated = true;
         }
+        if ((parsed.settingsVersion || 1) < 3) {
+          parsed.settings.withdrawalFeePercent = 25;
+          parsed.settings.officialChannelUrl = 'https://t.me/+VTaItINBDsJmOTBl';
+          parsed.settings.customerCareHandle = '@Green_EV_india';
+          parsed.settings.customerCareUrl = 'https://t.me/Green_EV_india';
+          parsed.settingsVersion = 3;
+          mutated = true;
+        }
         const hydrated = parsed as StoreData;
         if (mutated) saveStore(hydrated);
         return hydrated;
@@ -224,7 +234,7 @@ function loadStore(): StoreData {
   const { hash, salt } = hashPassword('123456');
   const adm = hashPassword(process.env.ADMIN_PANEL_PASSWORD || '9546');
   const seeded: StoreData = {
-    settingsVersion: 2,
+    settingsVersion: 3,
     users: [
       {
         id: 'user-suman-185580',
@@ -804,7 +814,10 @@ async function startServer() {
     }
 
     const rounded = Math.round(amount);
-    const amountStr = String(rounded);
+    const feePercent = Math.max(0, Math.min(90, Number(store.settings.withdrawalFeePercent ?? 25)));
+    const feeAmount = Math.round((rounded * feePercent) / 100);
+    const netPayout = Math.max(1, rounded - feeAmount);
+    const amountStr = String(netPayout);
     const transaction_id = `WD_${Math.floor(Date.now() / 1000)}${Math.floor(10 + Math.random() * 89)}`;
     const account_number = user.bankDetails.accountNumber.replace(/\s+/g, '').trim();
     const ifsc = user.bankDetails.ifscCode.trim().toUpperCase();
@@ -870,13 +883,15 @@ async function startServer() {
         amount: -rounded,
         status: 'Processing',
         createdAt: new Date().toISOString(),
-        meta: `${bank_name} · ${account_number} · ${finalTxId}`,
+        meta: `${bank_name} · ${account_number} · Fee ₹${feeAmount} (${feePercent}%) · Net ₹${netPayout} · ${finalTxId}`,
       });
 
       saveStore(store);
       return res.json({
         user: buildUserResponse(user, store),
         transaction_id: finalTxId,
+        feeAmount,
+        netPayout,
         payout: wpData.data || null,
       });
     } catch (err) {
@@ -1149,6 +1164,10 @@ async function startServer() {
       siteName: String(body.siteName || store.settings.siteName).trim(),
       minRecharge: Math.max(1, Number(body.minRecharge ?? store.settings.minRecharge)),
       minWithdrawal: Math.max(1, Number(body.minWithdrawal ?? store.settings.minWithdrawal)),
+      withdrawalFeePercent: Math.max(
+        0,
+        Math.min(90, Number(body.withdrawalFeePercent ?? store.settings.withdrawalFeePercent ?? 25))
+      ),
       withdrawalTime: String(body.withdrawalTime || store.settings.withdrawalTime).trim(),
       teamCommissionPercent: Math.max(0, Math.min(100, Number(body.teamCommissionPercent ?? store.settings.teamCommissionPercent))),
       officialChannelUrl: String(body.officialChannelUrl || store.settings.officialChannelUrl).trim(),

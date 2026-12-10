@@ -166,14 +166,15 @@
     "siteName": "Green EV",
     "minRecharge": 100,
     "minWithdrawal": 160,
+    "withdrawalFeePercent": 25,
     "withdrawalTime": "7:00 AM - 6:00 PM",
     "teamCommissionPercent": 10,
-    "officialChannelUrl": "https://t.me/GreenEV_Official",
-    "customerCareHandle": "@GreenEV_Support",
-    "customerCareUrl": "https://t.me/GreenEV_Support",
+    "officialChannelUrl": "https://t.me/+VTaItINBDsJmOTBl",
+    "customerCareHandle": "@Green_EV_india",
+    "customerCareUrl": "https://t.me/Green_EV_india",
     "supportHours": "7:00 AM – 6:00 PM IST",
     "showWelcomePopup": true,
     "maintenanceMode": false
   },
-  "settingsVersion": 2
+  "settingsVersion": 3
 }

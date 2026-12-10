@@ -1215,6 +1215,24 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onExitAdmin, onConfigCha
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-[#6b7280] mb-1">
+                      Withdrawal Fee (%)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={90}
+                      value={settingsDraft.withdrawalFeePercent ?? 25}
+                      onChange={(e) =>
+                        setSettingsDraft({
+                          ...settingsDraft,
+                          withdrawalFeePercent: Number(e.target.value),
+                        })
+                      }
+                      className="w-full h-11 rounded-xl bg-[#f1f5f1] px-3.5 text-sm font-bold outline-none tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#6b7280] mb-1">
                       Team Commission (%)
                     </label>
                     <input

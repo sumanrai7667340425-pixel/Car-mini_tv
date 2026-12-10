@@ -273,6 +273,7 @@ export default function App() {
             <HomeTab
               plans={plans}
               user={user}
+              settings={settings}
               claimingId={claimingId}
               onOpenSheet={setActiveSheet}
               onSelectPlan={setSelectedPlan}
@@ -296,7 +297,7 @@ export default function App() {
             />
           )}
           {activeTab === 'my' && (
-            <MyTab user={user} onOpenSheet={setActiveSheet} onLogout={handleLogout} />
+            <MyTab user={user} settings={settings} onOpenSheet={setActiveSheet} onLogout={handleLogout} />
           )}
 
           <BottomNav
@@ -314,7 +315,6 @@ export default function App() {
             open={showWelcome && settings.showWelcomePopup}
             settings={settings}
             onClose={() => setShowWelcome(false)}
-            onOpenChannel={() => setActiveSheet('channel')}
           />
         </>
       )}

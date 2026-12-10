@@ -131,14 +131,21 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
     }
   };
 
+  const withdrawalFeePercent = settings.withdrawalFeePercent ?? 25;
+
   const handleWithdraw = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setBusy(true);
     try {
-      const res = await api.withdraw(Number(withdrawAmount));
+      const requested = Math.round(Number(withdrawAmount));
+      const feeAmt = Math.round((requested * withdrawalFeePercent) / 100);
+      const netAmt = Math.max(1, requested - feeAmt);
+      const res = await api.withdraw(requested);
       onUserUpdated(res.user);
-      onNotify(`Withdrawal request for ₹${Number(withdrawAmount).toLocaleString('en-IN')} submitted!`);
+      onNotify(
+        `Withdrawal ₹${requested.toLocaleString('en-IN')} submitted! Net ₹${netAmt.toLocaleString('en-IN')} after ${withdrawalFeePercent}% fee.`
+      );
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Withdrawal failed.');
@@ -435,75 +442,104 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
           )}
 
           {/* WITHDRAW */}
-          {sheet === 'withdraw' && user && (
-            <form onSubmit={handleWithdraw} className="space-y-4">
-              <div className="bg-[#f1f9f1] rounded-2xl p-4 space-y-1">
-                <div className="text-xs text-[#6b7280] font-medium">Withdrawable Balance</div>
-                <div className="text-3xl font-extrabold text-[#149e23] tabular-nums">
-                  ₹{user.withdrawableBalance.toLocaleString('en-IN')}
-                </div>
-                <div className="text-xs text-[#6b7280] pt-1">
-                  Minimum ₹{settings.minWithdrawal} · Withdrawal Time: {settings.withdrawalTime}
-                </div>
-              </div>
+          {sheet === 'withdraw' && user && (() => {
+            const enteredAmt = Math.max(0, Math.round(Number(withdrawAmount) || 0));
+            const feeAmt = Math.round((enteredAmt * withdrawalFeePercent) / 100);
+            const netPayout = Math.max(0, enteredAmt - feeAmt);
 
-              {user.bankDetails && user.bankDetails.accountNumber && user.bankDetails.ifscCode ? (
-                <div className="bg-gray-50 border border-gray-200 rounded-xl p-3.5 flex items-center justify-between gap-2">
-                  <div className="text-xs space-y-0.5 min-w-0">
-                    <div className="font-bold text-[#111827] truncate">{user.bankDetails.holderName}</div>
-                    <div className="text-[#6b7280] truncate">
-                      {user.bankDetails.bankName} · {user.bankDetails.accountNumber} ({user.bankDetails.ifscCode})
-                    </div>
+            return (
+              <form onSubmit={handleWithdraw} className="space-y-4">
+                <div className="bg-[#f1f9f1] rounded-2xl p-4 space-y-1">
+                  <div className="text-xs text-[#6b7280] font-medium">Withdrawable Balance</div>
+                  <div className="text-3xl font-extrabold text-[#149e23] tabular-nums">
+                    ₹{user.withdrawableBalance.toLocaleString('en-IN')}
                   </div>
+                  <div className="text-xs text-[#6b7280] pt-1">
+                    Minimum ₹{settings.minWithdrawal} · Withdrawal Fee: <span className="font-bold text-[#149e23]">{withdrawalFeePercent}%</span> · {settings.withdrawalTime}
+                  </div>
+                </div>
+
+                {user.bankDetails && user.bankDetails.accountNumber && user.bankDetails.ifscCode ? (
+                  <div className="bg-gray-50 border border-gray-200 rounded-xl p-3.5 flex items-center justify-between gap-2">
+                    <div className="text-xs space-y-0.5 min-w-0">
+                      <div className="font-bold text-[#111827] truncate">{user.bankDetails.holderName}</div>
+                      <div className="text-[#6b7280] truncate">
+                        {user.bankDetails.bankName} · {user.bankDetails.accountNumber} ({user.bankDetails.ifscCode})
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onSwitchSheet('account')}
+                      className="text-xs font-bold text-[#149e23] shrink-0"
+                    >
+                      Edit
+                    </button>
+                  </div>
+                ) : (
                   <button
                     type="button"
                     onClick={() => onSwitchSheet('account')}
-                    className="text-xs font-bold text-[#149e23] shrink-0"
+                    className="w-full p-3.5 rounded-xl border border-dashed border-[#149e23] bg-[#f4fbf4] text-[#149e23] font-bold text-sm flex items-center justify-center gap-2"
                   >
-                    Edit
+                    <Building2 className="w-4 h-4" />
+                    <span>Add Bank Account Details First</span>
                   </button>
+                )}
+
+                <div>
+                  <label className="block text-xs font-bold text-[#6b7280] uppercase tracking-wider mb-1.5">
+                    Withdrawal Amount (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min={settings.minWithdrawal}
+                    value={withdrawAmount}
+                    onChange={(e) => setWithdrawAmount(e.target.value)}
+                    placeholder={`Enter amount (min ₹${settings.minWithdrawal})`}
+                    className="w-full h-12 rounded-xl bg-[#f1f5f1] px-4 text-[15px] font-bold text-[#111827] outline-none focus:ring-2 focus:ring-[#149e23]/40 tabular-nums"
+                    required
+                  />
                 </div>
-              ) : (
+
+                {enteredAmt > 0 && (
+                  <div className="bg-[#f7faf7] border border-[#149e23]/15 rounded-xl p-3.5 space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between text-[#4b5563]">
+                      <span>Withdrawal Amount</span>
+                      <span className="font-bold text-[#111827] tabular-nums">
+                        ₹{enteredAmt.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-[#4b5563]">
+                      <span>Withdrawal Fee ({withdrawalFeePercent}%)</span>
+                      <span className="font-bold text-red-600 tabular-nums">
+                        -₹{feeAmt.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                    <div className="pt-1.5 border-t border-gray-200 flex items-center justify-between">
+                      <span className="font-bold text-[#111827]">Net Payable to Bank</span>
+                      <span className="text-sm font-extrabold text-[#149e23] tabular-nums">
+                        ₹{netPayout.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {error && (
+                  <div className="bg-red-50 text-red-700 text-xs font-medium px-3.5 py-2.5 rounded-xl">
+                    {error}
+                  </div>
+                )}
+
                 <button
-                  type="button"
-                  onClick={() => onSwitchSheet('account')}
-                  className="w-full p-3.5 rounded-xl border border-dashed border-[#149e23] bg-[#f4fbf4] text-[#149e23] font-bold text-sm flex items-center justify-center gap-2"
+                  type="submit"
+                  disabled={busy}
+                  className="w-full h-[50px] rounded-2xl green-ev-btn btn-animated text-white font-bold text-[15px]"
                 >
-                  <Building2 className="w-4 h-4" />
-                  <span>Add Bank Account Details First</span>
+                  {busy ? 'Submitting...' : 'Submit Withdrawal'}
                 </button>
-              )}
-
-              <div>
-                <label className="block text-xs font-bold text-[#6b7280] uppercase tracking-wider mb-1.5">
-                  Withdrawal Amount (₹)
-                </label>
-                <input
-                  type="number"
-                  min={settings.minWithdrawal}
-                  value={withdrawAmount}
-                  onChange={(e) => setWithdrawAmount(e.target.value)}
-                  placeholder={`Enter amount (min ₹${settings.minWithdrawal})`}
-                  className="w-full h-12 rounded-xl bg-[#f1f5f1] px-4 text-[15px] font-bold text-[#111827] outline-none focus:ring-2 focus:ring-[#149e23]/40 tabular-nums"
-                  required
-                />
-              </div>
-
-              {error && (
-                <div className="bg-red-50 text-red-700 text-xs font-medium px-3.5 py-2.5 rounded-xl">
-                  {error}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={busy}
-                className="w-full h-[50px] rounded-2xl green-ev-btn btn-animated text-white font-bold text-[15px]"
-              >
-                {busy ? 'Submitting...' : 'Submit Withdrawal'}
-              </button>
-            </form>
-          )}
+              </form>
+            );
+          })()}
 
           {/* ACCOUNT INFORMATION */}
           {sheet === 'account' && user && (
@@ -736,6 +772,10 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
                   <span className="font-bold text-[#149e23]">₹{settings.minWithdrawal}</span>
                 </div>
                 <div className="flex justify-between">
+                  <span className="text-[#6b7280]">Withdrawal Fee</span>
+                  <span className="font-bold text-[#149e23]">{withdrawalFeePercent}%</span>
+                </div>
+                <div className="flex justify-between">
                   <span className="text-[#6b7280]">Direct Team Reward</span>
                   <span className="font-bold text-[#149e23]">{settings.teamCommissionPercent}% Commission</span>
                 </div>
@@ -793,7 +833,7 @@ export const ActionSheets: React.FC<ActionSheetsProps> = ({
                 1. Members must register with a valid 10-digit Indian mobile number (+91) and keep their login credentials secure.
               </p>
               <p>
-                2. Minimum recharge is ₹{settings.minRecharge} and minimum withdrawal is ₹{settings.minWithdrawal}. Withdrawals are processed daily between {settings.withdrawalTime}.
+                2. Minimum recharge is ₹{settings.minRecharge} and minimum withdrawal is ₹{settings.minWithdrawal} ({withdrawalFeePercent}% withdrawal fee applies). Withdrawals are processed daily between {settings.withdrawalTime}.
               </p>
               <p>
                 3. Direct referral rewards of {settings.teamCommissionPercent}% are credited automatically to your withdrawable balance after your invited friend completes their first recharge.

@@ -64,8 +64,8 @@ export default async function handler(req: any, res: any) {
     const name = String(body.name || '').trim();
     const bank_name = String(body.bank_name || '').trim();
 
-    if (!Number.isFinite(amountNum) || amountNum < 160) {
-      return res.status(400).json({ status: 'error', message: 'Minimum withdrawal amount is ₹160.' });
+    if (!Number.isFinite(amountNum) || amountNum < 100) {
+      return res.status(400).json({ status: 'error', message: 'Net payout amount after fee must be at least ₹100.' });
     }
     if (amountNum > 500000) {
       return res.status(400).json({ status: 'error', message: 'Maximum single withdrawal is ₹5,00,000.' });

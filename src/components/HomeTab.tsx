@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Clock, Gift, Headphones, Landmark, Send, Wallet } from 'lucide-react';
-import type { ActiveSheet, PlanItem, UserProfile } from '../types';
+import type { ActiveSheet, PlanItem, SiteSettings, UserProfile } from '../types';
 
 interface HomeTabProps {
   plans: PlanItem[];
   user: UserProfile;
+  settings: SiteSettings;
   claimingId: string | null;
   onOpenSheet: (sheet: ActiveSheet) => void;
   onSelectPlan: (plan: PlanItem) => void;
@@ -24,6 +25,7 @@ function formatCountdownMs(remainingMs: number): string {
 export const HomeTab: React.FC<HomeTabProps> = ({
   plans,
   user,
+  settings,
   claimingId,
   onOpenSheet,
   onSelectPlan,
@@ -40,6 +42,8 @@ export const HomeTab: React.FC<HomeTabProps> = ({
   }, []);
 
   const visiblePlans = plans.filter((p) => p.category === category);
+  const customerCareUrl = settings.customerCareUrl || 'https://t.me/Green_EV_india';
+  const officialChannelUrl = settings.officialChannelUrl || 'https://t.me/+VTaItINBDsJmOTBl';
 
   return (
     <div className="pb-24 bg-[#f3f7f4] min-h-dvh">
@@ -74,23 +78,25 @@ export const HomeTab: React.FC<HomeTabProps> = ({
             <span className="text-[12px] font-medium text-[#374151]">Withdraw</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => onOpenSheet('online')}
+          <a
+            href={customerCareUrl}
+            target="_blank"
+            rel="noopener noreferrer"
             className="flex flex-col items-center justify-center gap-1.5 min-h-[56px] rounded-xl active:bg-green-50 transition-colors"
           >
             <Headphones className="w-[23px] h-[23px] text-[#149e23]" strokeWidth={1.85} />
             <span className="text-[12px] font-medium text-[#374151]">Online</span>
-          </button>
+          </a>
 
-          <button
-            type="button"
-            onClick={() => onOpenSheet('channel')}
+          <a
+            href={officialChannelUrl}
+            target="_blank"
+            rel="noopener noreferrer"
             className="flex flex-col items-center justify-center gap-1.5 min-h-[56px] rounded-xl active:bg-green-50 transition-colors"
           >
             <Send className="w-[23px] h-[23px] text-[#149e23]" strokeWidth={1.85} />
             <span className="text-[12px] font-medium text-[#374151]">Channel</span>
-          </button>
+          </a>
         </div>
       </div>
 

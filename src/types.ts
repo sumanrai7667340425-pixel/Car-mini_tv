@@ -79,6 +79,7 @@ export interface SiteSettings {
   siteName: string;
   minRecharge: number;
   minWithdrawal: number;
+  withdrawalFeePercent: number;
   withdrawalTime: string;
   teamCommissionPercent: number;
   officialChannelUrl: string;

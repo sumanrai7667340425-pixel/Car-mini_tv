@@ -6,20 +6,22 @@ interface WelcomeModalProps {
   open: boolean;
   settings: SiteSettings;
   onClose: () => void;
-  onOpenChannel: () => void;
 }
 
 export const WelcomeModal: React.FC<WelcomeModalProps> = ({
   open,
   settings,
   onClose,
-  onOpenChannel,
 }) => {
   if (!open) return null;
+
+  const channelUrl = settings.officialChannelUrl || 'https://t.me/+VTaItINBDsJmOTBl';
+  const feePercent = settings.withdrawalFeePercent ?? 25;
 
   const infoRows = [
     { label: 'Minimum Recharge', value: `₹${settings.minRecharge.toLocaleString('en-IN')}` },
     { label: 'Minimum Withdrawal', value: `₹${settings.minWithdrawal.toLocaleString('en-IN')}` },
+    { label: 'Withdrawal Fee', value: `${feePercent}%` },
     { label: 'Withdrawal Time', value: settings.withdrawalTime },
     { label: 'Team Commission', value: `${settings.teamCommissionPercent}%` },
   ];
@@ -74,17 +76,16 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
           ))}
 
           <div className="pt-2">
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenChannel();
-              }}
+            <a
+              href={channelUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={onClose}
               className="w-full h-[48px] rounded-2xl green-ev-btn btn-animated text-white font-bold text-[15px] flex items-center justify-center gap-2"
             >
               <Send className="w-[17px] h-[17px]" strokeWidth={2.2} />
               <span>Official Channel</span>
-            </button>
+            </a>
           </div>
         </div>
       </div>

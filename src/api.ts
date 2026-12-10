@@ -85,11 +85,12 @@ export const DEFAULT_SETTINGS: SiteSettings = {
   siteName: 'Green EV',
   minRecharge: 100,
   minWithdrawal: 160,
+  withdrawalFeePercent: 25,
   withdrawalTime: '7:00 AM - 6:00 PM',
   teamCommissionPercent: 10,
-  officialChannelUrl: 'https://t.me/GreenEV_Official',
-  customerCareHandle: '@GreenEV_Support',
-  customerCareUrl: 'https://t.me/GreenEV_Support',
+  officialChannelUrl: 'https://t.me/+VTaItINBDsJmOTBl',
+  customerCareHandle: '@Green_EV_india',
+  customerCareUrl: 'https://t.me/Green_EV_india',
   supportHours: '7:00 AM – 6:00 PM IST',
   showWelcomePopup: true,
   maintenanceMode: false,
@@ -142,6 +143,14 @@ function getLocalStore(): LocalStoreData {
           version = 2;
           migrated = true;
         }
+        if (version < 3) {
+          mergedSettings.withdrawalFeePercent = 25;
+          mergedSettings.officialChannelUrl = 'https://t.me/+VTaItINBDsJmOTBl';
+          mergedSettings.customerCareHandle = '@Green_EV_india';
+          mergedSettings.customerCareUrl = 'https://t.me/Green_EV_india';
+          version = 3;
+          migrated = true;
+        }
         const hydrated: LocalStoreData = {
           settingsVersion: version,
           users: parsed.users,
@@ -160,7 +169,7 @@ function getLocalStore(): LocalStoreData {
   }
 
   const seeded: LocalStoreData = {
-    settingsVersion: 2,
+    settingsVersion: 3,
     users: [
       {
         id: 'user-suman-185580',
@@ -404,6 +413,10 @@ function executeLocalApi<T>(endpoint: string, options: RequestInit = {}): T {
         ...body,
         minRecharge: Math.max(1, Number(body.minRecharge ?? store.settings.minRecharge)),
         minWithdrawal: Math.max(1, Number(body.minWithdrawal ?? store.settings.minWithdrawal)),
+        withdrawalFeePercent: Math.max(
+          0,
+          Math.min(90, Number(body.withdrawalFeePercent ?? store.settings.withdrawalFeePercent ?? 25))
+        ),
         teamCommissionPercent: Math.max(0, Math.min(100, Number(body.teamCommissionPercent ?? store.settings.teamCommissionPercent))),
       };
       if (body.newAdminPassword && String(body.newAdminPassword).trim().length >= 4) {
@@ -576,6 +589,9 @@ function executeLocalApi<T>(endpoint: string, options: RequestInit = {}): T {
     if (amount > currentUser.withdrawableBalance) throw new Error('Insufficient withdrawable balance.');
 
     const rounded = Math.round(amount);
+    const feePercent = Math.max(0, Math.min(90, Number(store.settings.withdrawalFeePercent ?? 25)));
+    const feeAmount = Math.round((rounded * feePercent) / 100);
+    const netPayout = Math.max(1, rounded - feeAmount);
     const txId = String(body.transaction_id || `WD_${Math.floor(Date.now() / 1000)}${Math.floor(10 + Math.random() * 89)}`);
     currentUser.withdrawableBalance -= rounded;
     currentUser.transactions.unshift({
@@ -585,10 +601,10 @@ function executeLocalApi<T>(endpoint: string, options: RequestInit = {}): T {
       amount: -rounded,
       status: 'Processing',
       createdAt: new Date().toISOString(),
-      meta: `${currentUser.bankDetails.bankName} · ${currentUser.bankDetails.accountNumber} · ${txId}`,
+      meta: `${currentUser.bankDetails.bankName} · ${currentUser.bankDetails.accountNumber} · Fee ₹${feeAmount} (${feePercent}%) · Net ₹${netPayout} · ${txId}`,
     });
     saveLocalStore(store);
-    return { user: buildLocalUser(currentUser, store), transaction_id: txId } as unknown as T;
+    return { user: buildLocalUser(currentUser, store), transaction_id: txId, feeAmount, netPayout } as unknown as T;
   }
 
   if (endpoint === '/api/plans/buy') {
@@ -824,11 +840,16 @@ export const api = {
       throw new Error('Insufficient withdrawable balance.');
     }
 
+    const rounded = Math.round(amount);
+    const feePercent = Math.max(0, Math.min(90, Number(store.settings.withdrawalFeePercent ?? 25)));
+    const feeAmount = Math.round((rounded * feePercent) / 100);
+    const netPayout = Math.max(1, rounded - feeAmount);
+
     const payoutRes = await fetch('/api/watchpays/payout', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        amount: Math.round(amount),
+        amount: netPayout,
         account_number: currentUser.bankDetails.accountNumber,
         ifsc: currentUser.bankDetails.ifscCode,
         name: currentUser.bankDetails.holderName,
@@ -846,13 +867,16 @@ export const api = {
       throw new Error(payoutData?.message || payoutData?.error || 'WatchPays payout request failed.');
     }
 
-    return executeLocalApi<{ user: UserProfile; transaction_id?: string }>('/api/wallet/withdraw', {
-      method: 'POST',
-      body: JSON.stringify({
-        amount: Math.round(amount),
-        transaction_id: payoutData.transaction_id || payoutData?.data?.transaction_id,
-      }),
-    });
+    return executeLocalApi<{ user: UserProfile; transaction_id?: string; feeAmount?: number; netPayout?: number }>(
+      '/api/wallet/withdraw',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          amount: rounded,
+          transaction_id: payoutData.transaction_id || payoutData?.data?.transaction_id,
+        }),
+      }
+    );
   },
   buyPlan: (planId: string) =>
     request<{ user: UserProfile }>('/api/plans/buy', { method: 'POST', body: JSON.stringify({ planId }) }),
